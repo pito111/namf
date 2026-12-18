@@ -68,6 +68,9 @@ namespace cfg {
     bool heca_read = HECA_READ;
     bool ds18b20_read = DS18B20_READ;
     bool gps_read = GPS_READ;
+#ifdef NAM_LOCAL_ONLY
+    String local_ntp;
+#else
     bool send2dusti = SEND2DUSTI;
     bool send2madavi = SEND2MADAVI;
     bool send2sensemap = SEND2SENSEMAP;
@@ -76,11 +79,13 @@ namespace cfg {
     bool send2aqi = SEND2AQI;
     bool send2lora = SEND2LORA;
     bool send2influx = SEND2INFLUX;
+    bool auto_update = AUTO_UPDATE;
+    bool send_diag = true;
+#endif
     bool send2csv = SEND2CSV;
     bool summertime = false;
     byte apiCount = 0;
     apiTimeStat *apiStats = nullptr;
-    bool auto_update = AUTO_UPDATE;
     bool has_display = HAS_DISPLAY;
     bool has_lcd1602 = HAS_LCD1602;
     bool has_lcd2004 = HAS_LCD2004_27;
@@ -90,7 +95,6 @@ namespace cfg {
     float outputPower = TX_OUTPUT_POWER;
     int phyMode = PHY_MODE;
     int debug = DEBUG;
-    bool send_diag = true;
 
     bool ssl_madavi = SSL_MADAVI;
     bool ssl_dusti = SSL_DUSTI;
@@ -117,7 +121,11 @@ namespace cfg {
 
 
     unsigned long time_for_wifi_config = 600000;
+#ifdef NAM_LOCAL_ONLY
+    unsigned long sending_intervall_ms = 60000;
+#else
     unsigned long sending_intervall_ms = 145000;
+#endif
 
     byte update_channel = UPDATE_CHANNEL_STABLE;
 

@@ -1,0 +1,30 @@
+{
+  "SOFTWARE_VERSION": "NAMF-47",
+  "current_lang": "EN",
+  "wlanssid": "fixture-only",
+  "wlanpwd": "dummy-wifi",
+  "fbssid": "dummy-fallback",
+  "fbpwd": "dummy-fallback-password",
+  "fs_pwd": "dummy-ap",
+  "www_basicauth_enabled": "true",
+  "www_password": "dummy-admin",
+  "send2dusti": "true",
+  "send2madavi": "true",
+  "send2influx": "true",
+  "host_influx": "influx.invalid",
+  "port_influx": "8086",
+  "pwd_influx": "dummy-token",
+  "auto_update": "true",
+  "send_diag": "true",
+  "has_display": "false",
+  "has_lcd1602": "false",
+  "has_lcd2004": "false",
+  "has_ledbar_32": "false",
+  "sending_intervall_ms": "60000",
+  "sensors": {
+    "SDS011": {"e": 1, "w": "17000", "r": "6000"},
+    "HECA": {"e": 1, "s": "65", "c": "61"},
+    "BME280": {"e": 1},
+    "NTW_WTD": {"e": 0, "ip": "0.0.0.0"}
+  }
+}

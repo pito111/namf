@@ -30,3 +30,22 @@ bool alarmState(unsigned threshold, unsigned hysteresis, bool previous, long val
     else
         return false;
 }
+
+bool isPrivateIPv4(const char *address) {
+    if (!address) return false;
+    unsigned octets[4] = {};
+    for (unsigned i = 0; i < 4; ++i) {
+        const char *start = address;
+        while (*address >= '0' && *address <= '9') {
+            octets[i] = octets[i] * 10 + (*address++ - '0');
+            if (octets[i] > 255) return false;
+        }
+        // Reject empty octets and ambiguous octal notation.
+        if (start == address || (*start == '0' && address - start > 1)) return false;
+        if (i < 3 && *address++ != '.') return false;
+    }
+    return *address == '\0' &&
+           (octets[0] == 10 ||
+            (octets[0] == 172 && octets[1] >= 16 && octets[1] <= 31) ||
+            (octets[0] == 192 && octets[1] == 168));
+}

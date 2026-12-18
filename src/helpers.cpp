@@ -3,7 +3,9 @@
 //
 #include "variables.h"
 #include "helpers.h"
+#include <testable.h>
 #include "system/scheduler.h"
+#include "system/config_input.h"
 
 extern const char UNIT_PERCENT[] PROGMEM = "%";
 extern const char UNIT_CELCIUS[] PROGMEM = "°C";
@@ -285,20 +287,15 @@ String getConfigString(boolean maskPwd) {
     json_string += Var2Json(F("current_lang"), current_lang);
     json_string += Var2Json(F("SOFTWARE_VERSION"), SOFTWARE_VERSION);
     json_string += Var2Json(F("wlanssid"), wlanssid);
-    //mask WiFi password?
-    if (maskPwd) {
-        json_string += Var2Json(F("wlanpwd"), String(F("****")));
-        json_string += Var2Json(F("fbpwd"), String(F("****")));
-        json_string += Var2Json(F("fs_pwd"), String(F("****")));
-
-    } else {
+    // Omit secrets from downloads. Literal masking characters would overwrite
+    // real passwords when an exported configuration is imported again.
+    if (!maskPwd) {
         json_string += Var2Json(F("wlanpwd"), wlanpwd);
         json_string += Var2Json(F("fbpwd"), fbpwd);
         json_string += Var2Json(F("fs_pwd"), fs_pwd);
-
     }
     json_string += Var2Json(F("www_username"), www_username);
-    json_string += Var2Json(F("www_password"), www_password);
+    if (!maskPwd) json_string += Var2Json(F("www_password"), www_password);
     json_string += Var2Json(F("fs_ssid"), fs_ssid);
     json_string += Var2Json(F("fbssid"), fbssid);
     json_string += Var2Json(F("summertime"), summertime);
@@ -306,13 +303,16 @@ String getConfigString(boolean maskPwd) {
     json_string += Var2Json(F("static_gw"), static_gw);
     json_string += Var2Json(F("static_mask"), static_mask);
     json_string += Var2Json(F("static_dns"), static_dns);
+#ifdef NAM_LOCAL_ONLY
+    json_string += Var2Json(F("local_ntp"), local_ntp);
+#endif
 
 #ifdef NAM_LORAWAN
 
     json_string += Var2Json(F("lw_en"), lw_en);
     json_string += Var2Json(F("lw_d_eui"), lw_d_eui);
     json_string += Var2Json(F("lw_a_eui"), lw_a_eui);
-    json_string += Var2Json(F("lw_app_key"), lw_app_key);
+    if (!maskPwd) json_string += Var2Json(F("lw_app_key"), lw_app_key);
 //    json_string += Var2Json(F("lw_nws_key"), lw_nws_key);
 //    json_string += Var2Json(F("lw_apps_key"), lw_apps_key);
 //    json_string += Var2Json(F("lw_dev_addr"), lw_dev_addr);
@@ -359,26 +359,27 @@ String getConfigString(boolean maskPwd) {
     copyToJSON_Int(phyMode);
     json_string += Var2Json(F("senseboxid"), senseboxid);
     copyToJSON_Bool(send2custom);
-    json_string += Var2Json(F("host_custom"), host_custom);
-    json_string += Var2Json(F("url_custom"), url_custom);
+    if (!maskPwd) json_string += Var2Json(F("host_custom"), host_custom);
+    if (!maskPwd) json_string += Var2Json(F("url_custom"), url_custom);
     copyToJSON_Int(port_custom);
     json_string += Var2Json(F("user_custom"), user_custom);
-    json_string += Var2Json(F("pwd_custom"), pwd_custom);
+    if (!maskPwd) json_string += Var2Json(F("pwd_custom"), pwd_custom);
 
     copyToJSON_Bool(send2aqi);
-    json_string += Var2Json(F("token_AQI"), token_AQI);
+    if (!maskPwd) json_string += Var2Json(F("token_AQI"), token_AQI);
 
     copyToJSON_Bool(send2influx);
     copyToJSON_Bool(api_v2_influx);
-    json_string += Var2Json(F("host_influx"), host_influx);
-    json_string += Var2Json(F("url_influx"), url_influx);
+    if (!maskPwd) json_string += Var2Json(F("host_influx"), host_influx);
+    if (!maskPwd) json_string += Var2Json(F("url_influx"), url_influx);
 
     json_string.concat(Var2Json(F("UUID"), UUID));
 
     copyToJSON_Int(port_influx);
     json_string += Var2Json(F("user_influx"), user_influx);
-    json_string += Var2Json(F("pwd_influx"), pwd_influx);
+    if (!maskPwd) json_string += Var2Json(F("pwd_influx"), pwd_influx);
 #undef copyToJSON_Bool
+#undef copyToJSON_Flag
 #undef copyToJSON_Int
 #undef Var2Json
     SimpleScheduler::getConfigJSON(json_string);
@@ -416,56 +417,17 @@ void setCharVar(const JsonObject json, char **var, const __FlashStringHelper *ke
     setNCharVar(json, var, key, 0, def);
 }
 
-//with Arduino JSON 7.x bool is being treated more strict, we use mix of values in config, so this is wrapper for reading value
 bool asBool(JsonVariant json) {
-    if (json.is<bool>()) {
-        return json.as<bool>();
-    }
-    if (json.is<unsigned char>()) {
-        return json.as<unsigned char>() > 0;
-    }
-    if (json.is<String>()) {
-        if (json.as<String>() == String(F("true"))) return true;
-        if (json.as<String>() == String(F("1"))) return true;
-
-    }
-    return false;
+    return ConfigInput::flag(json);
 }
 
-// void setCharVar(const JsonObject &json, String &var, const __FlashStringHelper *key, const __FlashStringHelper *def = nullptr) {
-//     if (json.containsKey(key)) var = json.get<String>(key);
-//     if (def != nullptr) var = def;
-// }
-
 void setFromJSON(const JsonVariant handle, const __FlashStringHelper *key, bool &dst) {
-    // debugOutW(F("SetFromJson: "));
-    // debugOutW(key);
-    // debugOutW(F(", : "));
-    // debugOutW(handle[key].as<String>());
-    if (handle[key].is<bool>()) {
-        // debugOutW(F(" bool:"));
-        dst = handle[key].as<bool>();
-        // debugOutLnW(String(dst));
-    } else if (handle[key].is<unsigned char>()) {
-        // debugOutW(F(" unsigned char: "));
-        dst = handle[key].as<unsigned char>() > 0;
-        // debugOutLnW(String(dst));
-    } else if (handle[key].is<String>()) {
-        if (String(F("true")) == handle[key].as<String>())
-            dst = true;
-        else
-            dst = false;
-        // debugOutW(F(" string: "));
-        // debugOutLnW(String(dst));
-    } else {
-        // debugOutLnW(F(" no bool!"));
-    }
-
+    dst = ConfigInput::flag(handle[key], dst);
 }
 
 //new flags in CFG requires tmp var
 static bool setFlagFromJSON(const JsonVariant handle, const __FlashStringHelper *key) {
-    static bool tmp = false;
+    bool tmp = false;
     setFromJSON(handle, key, tmp);
     return tmp;
 }
@@ -549,30 +511,12 @@ void setFromJSON(const JsonVariant handle, const __FlashStringHelper *key,
 }
 
 
-int readAndParseConfigFile(File configFile) {
+// Keep the document alive until all sensor settings have been applied.
+static void applyConfig(JsonDocument &doc) {
     using namespace cfg;
-    String json_string = "";
     bool pms24_read = false;
     bool pms32_read = false;
-    JsonDocument doc;
-
-    if (configFile) {
-        debug_out(F("opened config file..."), DEBUG_MED_INFO, 1);
-        // Allocate a buffer to store contents of the file.
-        DeserializationError error = deserializeJson(doc, configFile);
-        if (error) {
-            debugOutLnE(F("Error parsing config file"));
-            debugOutLnE(error.c_str());
-            return -1;
-        }
-        debugOutLnMed(F("JSON parsed"));
-        Debug.stopWebCopy();
-        if (cfg::debug >= DEBUG_MAX_INFO) {
-            debug_out(F("Parsed JSON: "), DEBUG_MAX_INFO, 0);
-            deserializeJson(doc, Debug);
-        }
-        Debug.resumeWebCopy();
-        JsonObject handle = doc.as<JsonObject>();
+    if (JsonObject handle = doc.as<JsonObject>()) {
 
 #define SET_CHAR_VAR(key, def) setCharVar(handle, &key, F(#key), def);
 #define SET_N_CHAR_VAR(key, n, def) setNCharVar(handle, &key, F(#key), n, def);
@@ -591,12 +535,15 @@ int readAndParseConfigFile(File configFile) {
         setCharVar(handle, &static_mask, F("static_mask"), FPSTR(EMPTY_STRING));
         setCharVar(handle, &static_dns, F("static_dns"), FPSTR(EMPTY_STRING));
         SET_FROM_JSON(summertime)
-#define strcpyFromJSON(key) if (json.containsKey(#key)) strcpy(key, json[#key]);
+#ifdef NAM_LOCAL_ONLY
+        const char *ntp = handle[F("local_ntp")] | "";
+        local_ntp = isPrivateIPv4(ntp) ? ntp : "";
+#endif
 #ifdef NAM_LORAWAN
         SET_FROM_JSON(lw_en)
         lw_d_eui = handle[F("lw_d_eui")].as<String>();
         lw_a_eui = handle[F("lw_a_eui")].as<String>();
-        lw_app_key = handle[F("lw_app_key")].as<String>();
+        SET_FROM_JSON(lw_app_key)
         //            setCharVar(json, lw_nws_key, F("lw_nws_key"));
         //            setCharVar(json, lw_apps_key, F("lw_apps_key"));
         //            setCharVar(json, lw_dev_addr, F("lw_dev_addr"));
@@ -621,16 +568,22 @@ int readAndParseConfigFile(File configFile) {
         setFromJSON(handle, F("heca_read"), heca_read);
         setFromJSON(handle, F("ds18b20_read"), ds18b20_read);
         setFromJSON(handle, F("gps_read"), gps_read);
+#ifndef NAM_LOCAL_ONLY
         setFromJSON(handle, F("send2dusti"), send2dusti);
-        setFromJSON(handle, F("ssl_dusti"), ssl_dusti);
         setFromJSON(handle, F("send2madavi"), send2madavi);
-        setFromJSON(handle, F("ssl_madavi"), ssl_madavi);
         setFromJSON(handle, F("send2sensemap"), send2sensemap);
         setFromJSON(handle, F("send2fsapp"), send2fsapp);
         setFromJSON(handle, F("send2lora"), send2lora);
+        setFromJSON(handle, F("auto_update"), auto_update);
+        setFromJSON(handle, F("send_diag"), send_diag);
+        setFromJSON(handle, F("send2custom"), send2custom);
+        SET_FROM_JSON(send2aqi)
+        SET_FROM_JSON(send2influx)
+#endif
+        setFromJSON(handle, F("ssl_dusti"), ssl_dusti);
+        setFromJSON(handle, F("ssl_madavi"), ssl_madavi);
         setFromJSON(handle, F("send2csv"), send2csv);
         setFromJSON(handle, F("static_ip_enabled"), static_ip_enabled);
-        setFromJSON(handle, F("auto_update"), auto_update);
         setFromJSON(handle, F("update_channel"), update_channel);
         setFromJSON(handle, F("has_display"), has_display);
         setFromJSON(handle, F("has_lcd1602"), has_lcd1602);
@@ -643,26 +596,24 @@ int readAndParseConfigFile(File configFile) {
         setFromJSON(handle, F("sh_dev_inf"), sh_dev_inf);
         setFromJSON(handle, F("has_ledbar_32"), has_ledbar_32);
         setFromJSON(handle, F("debug"), debug);
-        setFromJSON(handle, F("send_diag"), send_diag);
         setFromJSON(handle, F("sending_intervall_ms"), sending_intervall_ms);
         setFromJSON(handle, F("time_for_wifi_config"), time_for_wifi_config);
         setFromJSON(handle, F("outputPower"), outputPower);
         setFromJSON(handle, F("phyMode"), phyMode);
         SET_N_CHAR_VAR(senseboxid, 30, nullptr)
-        if (strcmp(senseboxid, "00112233445566778899aabb") == 0) {
+        if (senseboxid && strcmp(senseboxid, "00112233445566778899aabb") == 0) {
             strcpy(senseboxid, "");
+#ifndef NAM_LOCAL_ONLY
             send2sensemap = false;
+#endif
         }
-        setFromJSON(handle, F("send2custom"), send2custom);
         cfgFlags.skipCertCheck = setFlagFromJSON(handle, F("skipCertCheck"));
 
         SET_FROM_JSON(host_custom)
         SET_FROM_JSON(url_custom)
         SET_FROM_JSON(port_custom)
-        SET_FROM_JSON(send2aqi)
         SET_FROM_JSON(token_AQI)
 
-        SET_FROM_JSON(send2influx)
         SET_FROM_JSON(api_v2_influx)
         SET_FROM_JSON(host_influx)
         SET_FROM_JSON(url_influx)
@@ -670,34 +621,42 @@ int readAndParseConfigFile(File configFile) {
 
         if (host_influx.equals(F("api.luftdaten.info"))) {
             host_influx = F("");
+#ifndef NAM_LOCAL_ONLY
             send2influx = false;
+#endif
         }
 
         SET_FROM_JSON(UUID)
 
-        configFile.close();
-        if (pms24_read || pms32_read) {
-            pms_read = true;
-            writeConfig();
-        };
-#undef setFromJSON
-#undef strcpyFromJSON
-        //Sensor configs from simple scheduler
+#undef SET_CHAR_VAR
+#undef SET_N_CHAR_VAR
+#undef SET_FROM_JSON
         if (handle[F("sensors")].is<JsonObject>()) {
             SimpleScheduler::readConfigJSON(handle[F("sensors")].as<JsonObject>());
-            return 0;
         }
+        if (pms24_read || pms32_read) pms_read = true;
     }
+}
+
+int readAndParseConfigFile(File configFile) {
+    JsonDocument doc;
+    if (!configFile || !ConfigInput::read(doc, configFile, false)) return -1;
+    configFile.close();
+    applyConfig(doc);
     return 0;
+}
+
+bool importConfig(const String &input) {
+    JsonDocument doc;
+    if (!ConfigInput::read(doc, input, true)) return false;
+    applyConfig(doc);
+    return true;
 }
 
 /*****************************************************************
  * write config to spiffs                                        *
  *****************************************************************/
 int writeConfigRaw(const String &json_string, const char * filename) {
-    Debug.stopWebCopy();
-    debug_out(json_string, DEBUG_MAX_INFO, 1);
-    Debug.resumeWebCopy();
     File configFile;
     if (filename) {
         configFile = SPIFFS.open(filename, "w+");
@@ -707,9 +666,6 @@ int writeConfigRaw(const String &json_string, const char * filename) {
     if (configFile) {
         configFile.print(json_string);
         debug_out(F("Config written OK."), DEBUG_MIN_INFO, 0);
-        Debug.stopWebCopy();
-        debug_out(json_string, DEBUG_MIN_INFO, 1);
-        Debug.resumeWebCopy();
         configFile.close();
         return 0;
     } else {

@@ -4,6 +4,7 @@
 
 #include "webserver.h"
 #include "network.h"
+#include <testable.h>
 #ifdef NAM_LORAWAN
 #include "lora/lorawan.h"
 #endif
@@ -194,6 +195,9 @@ String make_header(const String& title, bool configPage) {
     } else {
         s.replace("{n}", "");
     }
+#ifdef NAM_LOCAL_ONLY
+    String v = F(SOFTWARE_VERSION);
+#else
     String v = F("<a class=\"plain\" href=\"https://github.com/nettigo/namf/blob/");
     switch (cfg::update_channel) {
         case UPDATE_CHANNEL_STABLE:
@@ -209,6 +213,7 @@ String make_header(const String& title, bool configPage) {
     v += F("\">");
     v += String(SOFTWARE_VERSION);
     v += F("</a>");
+#endif
 
 #ifdef BUILD_TIME
     v+="(";
@@ -243,6 +248,7 @@ void webserver_config_json() {
 
     if (!webserver_request_auth())
     { return; }
+    server.sendHeader(F("Cache-Control"), F("no-store"));
     String page_content = getMaskedConfigString();
     server.send(200, FPSTR(TXT_CONTENT_TYPE_JSON), page_content);
 }
@@ -255,18 +261,10 @@ void webserver_config_json_save() {
     String page_content = make_header(FPSTR(INTL_CONFIGURATION));
     if (server.method() == HTTP_POST) {
         if (server.hasArg("json")) {
-            if (writeConfigRaw(server.arg("json"),"/test.json")) {
-                server.send(500, TXT_CONTENT_TYPE_TEXT_PLAIN,F("Error writing config"));
-                return; //we dont have reason to restart, current config was not altered yet
-            };
-            File tempCfg = SPIFFS.open ("/test.json", "r");
-            if (readAndParseConfigFile(tempCfg)) {
-                server.send(500, TXT_CONTENT_TYPE_TEXT_PLAIN,F("Error parsing config"));
-                delay(500);
-                ESP.restart(); // we dont know in what state config is. Maybe something was read maybe not
+            if (!importConfig(server.arg("json"))) {
+                server.send(400, FPSTR(TXT_CONTENT_TYPE_TEXT_PLAIN), F("Invalid configuration"));
                 return;
             }
-            //now config is mix of and new config file. Should be save to save it
             writeConfig();
             server.send(200, FPSTR(TXT_CONTENT_TYPE_TEXT_HTML), page_content);
             delay(5000);
@@ -294,14 +292,14 @@ void webserver_config_json_save() {
 
 void readPwdParam(char **dst, const String key) {
     if (server.hasArg(key)) {
-        String masked_pwd = F("");
-        unsigned int respSize = server.arg(key).length();
-        masked_pwd.reserve(respSize);
-            for (uint8_t i=0;i<respSize;i++)
-                masked_pwd += F("*");
-            if (masked_pwd != server.arg(key) || server.arg(key) == F("")) {
-                stringToChar(dst,server.arg(key));
+        const String &value = server.arg(key);
+        for (size_t i = 0; i < value.length(); ++i) {
+            if (value[i] != '*') {
+                stringToChar(dst, value);
+                return;
             }
+        }
+        if (!value.length()) stringToChar(dst, value);
     }
 }
 /*****************************************************************
@@ -315,7 +313,9 @@ void webserverConfigBasic(String  & page_content) {
 #pragma ide diagnostic ignored "bugprone-macro-parentheses"
 void parse_config_request(String &page_content) {
     using namespace cfg;
+#ifndef NAM_LOCAL_ONLY
     String masked_pwd = "";
+#endif
 
 #define readCharParam(param) \
         if (server.hasArg(#param)){ \
@@ -407,10 +407,12 @@ void parse_config_request(String &page_content) {
 
 #endif
 
+#ifndef NAM_LOCAL_ONLY
     readBoolParam(send2dusti);
     readBoolParam(ssl_dusti);
     readBoolParam(send2madavi);
     readBoolParam(ssl_madavi);
+#endif
     readBoolParam(dht_read);
     readBoolParam(sds_read);
     readBoolParam(pms_read);
@@ -429,6 +431,9 @@ void parse_config_request(String &page_content) {
     readBoolParam(send2csv);
     readBoolParam(summertime);
 
+#ifndef NAM_LOCAL_ONLY
+    readBoolParam(send_diag);
+    readFlagParam(skipCertCheck);
     readBoolParam(send2fsapp);
 
     readBoolParam(send2sensemap);
@@ -469,7 +474,9 @@ void parse_config_request(String &page_content) {
 
     readBoolParam(auto_update);
     parseHTTP(F("channel"), update_channel);
-
+#else
+    if (server.hasArg(F("local_ntp"))) local_ntp = server.arg(F("local_ntp"));
+#endif
     readBoolParam(has_display);
     has_lcd1602 = false;
     has_lcd2004 = false;
@@ -484,8 +491,6 @@ void parse_config_request(String &page_content) {
     readBoolParam(show_wifi_info);
     readBoolParam(sh_dev_inf);
     readBoolParam(has_ledbar_32);
-    readBoolParam(send_diag);
-    readFlagParam(skipCertCheck);
 
 #undef readCharParam
 #undef readBoolParam
@@ -508,6 +513,16 @@ void tabTemplate(String &page_content, const __FlashStringHelper *id, const __Fl
 }
 void webserver_config(){
     if (!webserver_request_auth()) { return; }
+#ifdef NAM_LOCAL_ONLY
+    if (server.method() == HTTP_POST && server.hasArg(F("local_ntp"))) {
+        const String ntp = server.arg(F("local_ntp"));
+        if (ntp.length() && !isPrivateIPv4(ntp.c_str())) {
+            server.send(400, FPSTR(TXT_CONTENT_TYPE_TEXT_PLAIN),
+                        F("Use a private IPv4 address for NTP or leave it blank."));
+            return;
+        }
+    }
+#endif
 
     server.sendHeader(F("Cache-Control"), F("no-cache, no-store, must-revalidate"));
     server.sendHeader(F("Pragma"), F("no-cache"));
@@ -586,7 +601,9 @@ void webserver_config(){
         webserverPartialSend(page_content);
 
 
+#ifndef NAM_LOCAL_ONLY
         page_content.concat(form_select_lang());
+#endif
         page_content.concat(formInputGrid("sending_intervall_ms", FPSTR(INTL_MEASUREMENT_INTERVAL),
                                        String(sending_intervall_ms / 1000), 5));
         page_content.concat(formSubmitGrid(FPSTR(INTL_SAVE_AND_RESTART)));
@@ -597,6 +614,7 @@ void webserver_config(){
 
         page_content.concat(F("<div id='api' class='tabcontent'>"));
         page_content.concat(F("<div class='gc'>"));
+#ifndef NAM_LOCAL_ONLY
         formSectionHeader(page_content, tmpl(FPSTR(INTL_SEND_TO), F("API Sensor Community")));
 
         page_content.concat(formCheckboxGrid("send2dusti", FPSTR(INTL_ENABLE), send2dusti));
@@ -656,7 +674,13 @@ void webserver_config(){
 
         formSectionHeader(page_content,  FPSTR(INTL_OTHER_APIS));
 
+#else
+        formSectionHeader(page_content, F("Local network only"));
+        page_content.concat(F("<div class='row'>External APIs, diagnostics uploads and automatic updates are disabled.</div>"));
+        page_content.concat(formInputGrid(F("local_ntp"), F("Local NTP server (private IPv4, blank to disable)"), local_ntp, 15));
+#endif
         page_content.concat(formCheckboxGrid("send2csv", tmpl(FPSTR(INTL_SEND_TO), F("CSV")), send2csv));
+#ifndef NAM_LOCAL_ONLY
         page_content.concat(formCheckboxGridWithHelp("send2fsapp", tmpl(FPSTR(INTL_SEND_TO), F("Particulate Matter App")), F("m/pm-app"), send2fsapp));
         formSectionHeader(page_content, tmpl(FPSTR(INTL_SEND_TO), F("OpenSenseMap")));
         page_content.concat(
@@ -664,6 +688,7 @@ void webserver_config(){
         page_content.concat(formInputGrid("senseboxid", "senseBox-ID: ", senseboxid,
                                           30));
 
+#endif
         page_content.concat(formSubmitGrid(FPSTR(INTL_SAVE_AND_RESTART)));
         page_content.concat(F("</div>"));   //grid
         page_content.concat(F("</div>"));   //tabcontent
@@ -709,6 +734,7 @@ void webserver_config(){
 
         webserverPartialSend(page_content);
 
+#ifndef NAM_LOCAL_ONLY
         page_content.concat(formCheckboxOpenGrid("auto_update", FPSTR(INTL_AUTO_UPDATE), auto_update));
         page_content.concat(F("<div class='c2'><select name=\"channel\">"));
         page_content.concat(form_option(String(UPDATE_CHANNEL_STABLE), FPSTR(INTL_UPDATE_STABLE),
@@ -718,9 +744,12 @@ void webserver_config(){
         page_content.concat(form_option(String(UPDATE_CHANNEL_ALFA), FPSTR(INTL_UPDATE_ALFA),
                                         update_channel == UPDATE_CHANNEL_ALFA));
         page_content.concat(F("</select></div>"));
+#endif
         page_content.concat(formCheckboxGrid("has_display", FPSTR(INTL_DISPLAY), has_display));
         page_content.concat(formCheckboxGrid("has_ledbar_32", FPSTR(INTL_LEDBAR_32), has_ledbar_32));
+#ifndef NAM_LOCAL_ONLY
         page_content.concat(formCheckboxGrid("send_diag", FPSTR(INTL_DIAGNOSTIC), send_diag));
+#endif
 
         webserverPartialSend(page_content);
 
@@ -1206,8 +1235,12 @@ void webserver_status_page(void) {
     page_content.concat(FPSTR(EMPTY_ROW));
     page_content.concat(table_row_from_value(F("NAM"), FPSTR(INTL_NUMBER_OF_MEASUREMENTS), String(count_sends), ""));
     page_content.concat(table_row_from_value(F("NAM"), F("Uptime"), millisToTime(millis()), ""));
+#ifndef NAM_LOCAL_ONLY
     page_content.concat(table_row_from_value(F("NAM"), FPSTR(INTL_TIME_FROM_UPDATE), millisToTime(msSince(last_update_attempt)), ""));
     page_content.concat(table_row_from_value(F("NAM"), F("Internet connection"),String(NAMNetwork::internet()), ""));
+#else
+    page_content.concat(table_row_from_value(F("NAM"), F("Network profile"), F("Local only"), ""));
+#endif
 #ifdef NAM_LORAWAN
     String tmp1;
 
@@ -1229,12 +1262,14 @@ void webserver_status_page(void) {
     page_content.concat(table_row_from_value(F("LoRaWAN"), F("App session key"),tmp1, ""));
 #endif
 
+#ifndef NAM_LOCAL_ONLY
     page_content.concat(FPSTR(EMPTY_ROW));
     page_content.concat(table_row_from_value(F("APIs"), F("Status"),F("Time"), ""));
     for (byte i=0; i<cfg::apiCount;i++){
         page_content.concat(table_row_from_value(LN_TABLE[cfg::apiStats[i].id], String(cfg::apiStats[i].status),String(cfg::apiStats[i].time/1000.0,3), "s"));
 
     }
+#endif
     page_content.concat(FPSTR(EMPTY_ROW));
 //    page_content.concat(table_row_from_value(F("NAMF"),F("LoopEntries"), String(SimpleScheduler::NAMF_LOOP_SIZE) ,""));
     page_content.concat(table_row_from_value(F("NAMF"),F("Sensor slots"), String(scheduler.sensorSlots()) ,""));

@@ -42,13 +42,13 @@ def after_build(source, target, env):
     sectionName = 'env:' + configName
     lang = config.get(sectionName, "lang").lower()
     dest = 'builds/{d}/latest_{l}.bin'.format(d=dir, l=lang)
-    print("Uploading {0} to {1}".format(firmware_name, dest))
+    print("Copying {0} to {1}".format(firmware_name, dest))
     shutil.copy(target[0].path, dest)
 
     firmware_path = str(source[0].path)
     firmware_name = basename(firmware_path)
     dest = 'builds/{d}/latest_{l}.elf'.format(d=dir, l=lang)
-    print("Uploading {0} to {1}".format(firmware_name, dest))
+    print("Copying {0} to {1}".format(firmware_name, dest))
     shutil.copy(source[0].path, dest)
     # breakpoint()
 

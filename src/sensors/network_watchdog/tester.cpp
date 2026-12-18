@@ -3,6 +3,7 @@
 //
 
 #include "tester.h"
+#include <testable.h>
 #define NTW_WTD_COUNT   10
 namespace NetworkWatchdog {
 //    const char
@@ -16,6 +17,14 @@ namespace NetworkWatchdog {
     AsyncPingResponse lastCheckResult;
     IPAddress addr;
     AsyncPing pinger;
+
+    static bool validTarget(const String &ip) {
+#ifdef NAM_LOCAL_ONLY
+        return isPrivateIPv4(ip.c_str());
+#else
+        return addr.isValid(ip);
+#endif
+    }
 #endif
 
     byte responseCount;
@@ -37,17 +46,17 @@ namespace NetworkWatchdog {
         parseHTTP(F("host"), host);
         String sensorID = F("enabled-{s}");
         sensorID.replace(F("{s}"),String(SimpleScheduler::NTW_WTD));
-        parseHTTP(sensorID, enabled);
+        bool requested = false;
+        parseHTTP(sensorID, requested);
 
         JsonDocument ret;
 #if defined(ARDUINO_ARCH_ESP8266)
-        if (addr.isValid(host)) {
-            addr.fromString(host);
+        if (validTarget(host)) {
             ret[F("ip")] = host;
-        } else {
+        } else if (requested) {
             ret[F("err")] = FPSTR(INTL_NTW_WTD_ERROR);
         }
-        ret[F("e")] = enabled;
+        ret[F("e")] = requested;
 #endif
         return ret;
     }
@@ -66,11 +75,12 @@ namespace NetworkWatchdog {
         String ip;
         enabled = asBool(json[F("e")]);
         ip = json[F("ip")].as<String>();
-        if (addr.isValid(ip)) {
+        if (validTarget(ip)) {
             addr.fromString(ip);
             configured = true;
         } else {
             configured = false;
+            enabled = false;
         }
         scheduler.enableSubsystem(SimpleScheduler::NTW_WTD, enabled, NetworkWatchdog::process, FPSTR(KEY));
 #endif
@@ -241,6 +251,9 @@ namespace NetworkWatchdog {
     String getConfigHTML(void) {
         String ret = F("");
 #ifdef ARDUINO_ARCH_ESP8266
+#ifdef NAM_LOCAL_ONLY
+        ret += F("<div class='row'>Use a private IPv4 address on your network.</div>");
+#endif
         ret += formInputGrid(F("host"), FPSTR(INTL_NTW_WTD_HOST), addr.toString(), 16);
 #endif
         return ret;

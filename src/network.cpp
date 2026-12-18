@@ -5,6 +5,10 @@
 #include "network.h"
 #include "webserver.h"
 #include <DNSServer.h>
+#ifdef NAM_LOCAL_ONLY
+#include <testable.h>
+#include <lwip/apps/sntp.h>
+#endif
 
 namespace NAMNetwork {
     struct WiFiSettingsT {
@@ -133,8 +137,6 @@ namespace NAMNetwork {
         debug_out(F("Starting WiFiManager"), DEBUG_MIN_INFO, 1);
         debug_out(F("AP ID: "), DEBUG_MIN_INFO, 0);
         debug_out(cfg::fs_ssid, DEBUG_MIN_INFO, 1);
-        debug_out(F("Password: "), DEBUG_MIN_INFO, 0);
-        debug_out(cfg::fs_pwd, DEBUG_MIN_INFO, 1);
 
         wificonfig_loop = true;
         wificonfig_loop_update = millis();
@@ -351,8 +353,12 @@ namespace NAMNetwork {
         debug_out(F("Setting time using SNTP"), DEBUG_MIN_INFO, 1);
         time_t now = time(nullptr);
         debug_out(ctime(&now), DEBUG_MIN_INFO, 1);
-        debug_out(NTP_SERVER, DEBUG_MIN_INFO, 1);
-#ifdef ARDUINO_ARCH_ESP8266
+#ifdef NAM_LOCAL_ONLY
+        // Never consult public pools, DNS names or the automatic gateway fallback.
+        if (!isPrivateIPv4(cfg::local_ntp.c_str())) return false;
+        settimeofday_cb(time_is_set);
+        configTime(0, cfg::summertime ? 7200 : 3600, cfg::local_ntp);
+#elif defined(ARDUINO_ARCH_ESP8266)
         settimeofday_cb(time_is_set);
         configTime(0, cfg::summertime ? 7200 :3600, NTP_SERVER);
 #elif defined(ARDUINO_ARCH_ESP32)
@@ -371,6 +377,7 @@ namespace NAMNetwork {
             delay(500);
             debug_out(".", DEBUG_MIN_INFO, 0);
         }
+#ifndef NAM_LOCAL_ONLY
         debug_out(F("\nrouter/gateway:"), DEBUG_MIN_INFO, 1);
         retryCount = 0;
         configTime(0, 0, WiFi.gatewayIP().toString().c_str());
@@ -384,6 +391,7 @@ namespace NAMNetwork {
             delay(500);
             debug_out(".", DEBUG_MIN_INFO, 0);
         }
+#endif
         return false;
     }
 
@@ -425,6 +433,10 @@ namespace NAMNetwork {
 
     //config network
     void configNetwork() {
+#ifdef NAM_LOCAL_ONLY
+        // A DHCP lease or renewal must not replace the configured LAN clock.
+        sntp_servermode_dhcp(0);
+#endif
 #ifdef ETHERNET
         WiFi.onEvent(NAMNetwork::networkEvent);
         debugOutLn(F("Ethernet start"), DEBUG_MIN_INFO);

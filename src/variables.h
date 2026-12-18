@@ -8,6 +8,10 @@
 #if defined(BOOT_FW)
 #define SOFTWARE_VERSION  "NAMF-2020-boot"
 #define SOFTWARE_VERSION_SHORT "boot"
+#elif defined(NAM_LOCAL_ONLY)
+#include "system/home_profile.h"
+#define SOFTWARE_VERSION  "NAMF-48rc4-home"
+#define SOFTWARE_VERSION_SHORT "48rc4-home"
 #else
 #define SOFTWARE_VERSION  "NAMF-48rc4"
 #define SOFTWARE_VERSION_SHORT "48rc4"
@@ -95,6 +99,9 @@ namespace cfg {
     extern bool heca_read;
     extern bool ds18b20_read;
     extern bool gps_read;
+#ifdef NAM_LOCAL_ONLY
+    extern String local_ntp;
+#else
     extern bool send2dusti;
     extern bool send2madavi;
     extern bool send2sensemap;
@@ -103,10 +110,12 @@ namespace cfg {
     extern bool send2aqi;
     extern bool send2lora;
     extern bool send2influx;
+    extern bool auto_update;
+    extern bool send_diag;
+#endif
     extern bool send2csv;
     extern byte apiCount;
     extern apiTimeStat *apiStats;
-    extern bool auto_update;
     extern u8_t update_channel;
     extern bool has_display;
     extern bool has_lcd1602;
@@ -118,8 +127,6 @@ namespace cfg {
     extern int phyMode; 
     extern int  debug;
     extern bool summertime;
-
-    extern bool send_diag;
 
     extern bool ssl_madavi;
     extern bool ssl_dusti ;

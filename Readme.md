@@ -14,6 +14,72 @@ Detailed changelog is in [Versions](Versions.md).
 
 To build this project You need Platformio installed with python 3.
 
+### Local-only ESP8266 profile
+
+Run the scripts from this worktree with Python 3, Git, a C++ compiler and PlatformIO Core 6.2.0.
+
+| Command | Result |
+| --- | --- |
+| `./scripts/test.sh` | Native tests including NAMF-47 configuration compatibility |
+| `./scripts/build.sh` | Clean English home build and static firmware checks |
+| `./scripts/verify.sh` | Tests, clean build, firmware checks and source integrity check |
+| `./scripts/package.sh` | Full verification and a new local package under `artifacts/` |
+
+The scripts run PlatformIO in a fresh temporary copy, exclude `upload_config.ini`,
+disable telemetry and automatic update checks, and restrict dependency retrieval
+to local files. They never upload firmware. Build and test logs go to
+`builds/ESP8266/`. Packaging includes the BIN, ELF, logs, build metadata and
+`SHA256SUMS`. Run `sha256sum -c SHA256SUMS` inside the package to check it.
+Both output directories are ignored by Git. Packages from modified worktrees
+record the base commit, dirty state and a hash of the source tree.
+
+#### Cache setup
+
+The scripts check the installed versions and Git revisions against
+`scripts/dependencies.json` before building. They use `PLATFORMIO_CORE_DIR`,
+then `.pio/core` if present, otherwise `~/.platformio`. The library caches
+live under `.pio/libdeps/nam_home` and `.pio/libdeps/native`.
+For a new worktree on the same machine, copy the provisioned cache with
+`cp -a /path/to/previous/worktree/.pio/libdeps .pio/` after creating `.pio/`,
+and point `PLATFORMIO_CORE_DIR` at the previous worktree's `.pio/core` if needed.
+Keep hidden files including dependency Git metadata. An empty cache needs
+separate provisioning. Standard PlatformIO commands may download dependencies.
+
+#### Verification scope
+
+The dummy fixture in `test/test_config/namf47.json` exercises the shared ArduinoJson
+reader with mixed types, saved sensor settings and previously enabled uploads.
+The checks also inspect the linked symbols and known hostnames, require sensor
+handlers and HTTP routes, and check the RAM and application flash limits.
+They cannot establish real network traffic, available runtime heap, heater
+behavior, flash persistence or sensor timing. Validate those separately on
+hardware before deployment.
+
+The build produces `builds/ESP8266/latest_home.bin` and `latest_home.elf`. It uses
+the checked-in English translations and leaves the other language files alone.
+The standard default environments are unchanged.
+
+The device identifies itself as `NAMF-48rc4-home`. It keeps local HTTP, mDNS,
+serial output and sensor control. It disables all HTTP uploads, including
+InfluxDB and the custom API, along with Nettigo diagnostics and automatic
+firmware updates. Imported settings cannot turn these back on. Saving the
+configuration writes the disabled flags to flash. A fresh setup defaults to
+60 seconds between measurements. Existing intervals and sensor settings
+are read from the saved configuration.
+
+Under **Configuration → API**, enter a private IPv4 address for a local NTP
+server, or leave it blank to disable time sync. The optional ping watchdog
+also requires a private IPv4 address. Use a host in `10.0.0.0/8`,
+`172.16.0.0/12` or `192.168.0.0/16`. There is no public time server fallback.
+
+The downloadable `/config.json` omits passwords, API tokens, application keys
+and custom/InfluxDB endpoints. Keep credentials separately for recovery.
+The configuration stored on the device still contains the credentials.
+When importing a NAMF-47 web export, the firmware ignores the old `****`
+placeholders for Wi-Fi and AP passwords. These exports cannot restore
+missing passwords to an erased device.
+This profile does not include MQTT yet.
+
 ### Firmware web interface
 
 * / - main menu

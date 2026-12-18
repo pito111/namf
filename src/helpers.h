@@ -55,6 +55,7 @@ String getConfigString(boolean);
 String getMaskedConfigString();
 int writeConfigRaw(const String &json_string, const char * filename = nullptr);
 int readAndParseConfigFile(File);
+bool importConfig(const String &input);
 String add_sensor_type(const String& sensor_text);
 String Value2Json(const String& type, const String& value);
 String Value2Json(const __FlashStringHelper *, const String& value);

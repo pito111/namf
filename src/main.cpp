@@ -41,7 +41,9 @@
 #include <time.h>
 //#include <coredecls.h>
 #include <assert.h>
+#ifndef NAM_LOCAL_ONLY
 #include "system/reporting.h"
+#endif
 
 #include "html-content.h"
 #include "webserver.h"
@@ -714,15 +716,17 @@ void setup() {
     	debugOutLn(F("Enabling debug messages MED_INFO"), DEBUG_MED_INFO);
 	}
 
-    debug_out(getConfigString(), DEBUG_MED_INFO);
     resetMemoryStats();
+#ifndef NAM_LOCAL_ONLY
     Reporting::setupHomePhone();
+#endif
 
     init_display();
     init_lcd();
 
     powerOnTestSensors();
 
+#ifndef NAM_LOCAL_ONLY
     //set update check interval
 
     switch (cfg::update_channel) {
@@ -736,12 +740,15 @@ void setup() {
             PAUSE_BETWEEN_UPDATE_ATTEMPTS_MS = ONE_DAY_IN_MS;
     }
 	setupUpdate();
+#endif
 
     NAMNetwork::configNetwork();
+#ifndef NAM_LOCAL_ONLY
     if (NAMNetwork::internet()) {//we are connected to internet
         Reporting::reportBoot();
         Serial.println(F(" After Report boot"));
     }
+#endif
     //in AP mode (no internet) we still want webserver
     setup_webserver();
 
@@ -1140,7 +1147,9 @@ void loop() {
 	}
 	delay(1);
     collectMemStats();
+#ifndef NAM_LOCAL_ONLY
     Reporting::homePhone();
+#endif
 #endif
 //	if (sample_count % 500 == 0) { Serial.println(ESP.getFreeHeap(),DEC); }
 }
