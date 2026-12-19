@@ -33,6 +33,9 @@ to local files. They never upload firmware. Build and test logs go to
 Both output directories are ignored by Git. Packages from modified worktrees
 record the base commit, dirty state and a hash of the source tree.
 
+For the NAM KIT 0.3.3, follow the [USB backup, flashing and rollback guide](docs/USB-test.md)
+before installing the home firmware.
+
 #### Cache setup
 
 The scripts check the installed versions and Git revisions against
