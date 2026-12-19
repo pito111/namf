@@ -56,7 +56,7 @@ public:
 
     bool readingAvailable();
 
-    bool fetchReading(int &pm10, int &pm25);
+    bool fetchReading(int &pm10, int &pm25, unsigned long *receivedAt = nullptr);
 
     ReplyInfo _replies[SDS_UNKNOWN];
 

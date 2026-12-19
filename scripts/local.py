@@ -81,11 +81,11 @@ def check_image(project, log):
             re.search(rf"^{address} \w {name}$", symbols, re.M)
             for address, name in (("40400000", "_FS_start"), ("405fa000", "_FS_end"))):
         raise RuntimeError("Unexpected home firmware header or filesystem layout")
-    for endpoint in (b"/data.json", b"/values", b"/metrics", b"/config", b"/status", b"local_ntp", b"mqtt_host", b"mqtt_enabled", b"mqtt_forget", b"nam/%lu/state",
+    for endpoint in (b"/data.json", b"/values", b"/metrics", b"/config", b"/status", b"local_ntp", b"mqtt_host", b"mqtt_enabled", b"mqtt_forget", b"mqtt_fast_pm", b"nam/%lu/state", b"nam/%lu/pm",
                      b"homeassistant/device/nam_%lu/config", b"nam/%lu/availability"):
         if endpoint not in data:
             raise RuntimeError(f"Missing endpoint or setting {endpoint!r}")
-    for handler in ("HECA::getResults(", "BME280::results(", "SDS011::results(", "webserver_data_json(", "LocalMqtt::sendMeasurement("):
+    for handler in ("HECA::getResults(", "BME280::results(", "SDS011::results(", "webserver_data_json(", "LocalMqtt::sendMeasurement(", "LocalMqtt::sendFastPm("):
         if handler not in symbols:
             raise RuntimeError(f"Missing handler {handler}")
     for host in (b"api.sensor.community", b"fw.nettigo.pl", b"et-dev.nettigo.pl", b"et.nettigo.pl",

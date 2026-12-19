@@ -3,6 +3,7 @@
 #include <ArduinoJson.h>
 #include <testable.h>
 #include "mqtt_discovery.h"
+#include "../sensors/sds011/fast_pm.h"
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -21,6 +22,7 @@ struct Form {
     bool enabled;
     bool discovery;
     bool forget;
+    bool fastPm = false;
 };
 
 struct Settings {
@@ -28,11 +30,13 @@ struct Settings {
     uint16_t port = 1883;
     bool active = false;
     bool discovery = false;
+    bool fastPm = false;
     char user[49] = {};
     char password[97] = {};
 
     bool configured() const { return broker[0] != '\0'; }
     bool enabled() const { return active && configured(); }
+    bool fastPmEnabled() const { return enabled() && fastPm; }
 
     // Disabled controls are absent from a browser POST. Ignore their values
     // while paused and keep the saved destination and discovery preference.
@@ -67,6 +71,7 @@ struct Settings {
         strcpy(user, form.user);
         if (!keepPassword) strcpy(password, form.password);
         discovery = form.discovery;
+        fastPm = form.fastPm;
         active = true;
         return ConfigError::None;
     }
@@ -80,6 +85,7 @@ struct Settings {
         doc["host"] = broker;
         doc["port"] = port;
         doc["discovery"] = discovery;
+        if (fastPm) doc["fast_pm"] = true;
         doc["user"] = user;
         doc["password"] = password;
         // ArduinoJson 7 replaces the destination string. Preserve earlier fields.
@@ -99,12 +105,12 @@ struct Settings {
         char text[6];
         snprintf(text, sizeof(text), "%u", unsigned(obj["port"].as<uint16_t>()));
         apply({obj["host"] | "", text, obj["user"] | "", obj["password"] | "",
-               true, obj["discovery"] | false, false});
+               true, obj["discovery"] | false, false, obj["fast_pm"] | false});
         if (paused) active = false;
     }
 };
 
-enum class PublishStep { Discovery, Measurement, Availability };
+enum class PublishStep { Discovery, Measurement, FastPm, Availability };
 
 enum class Result { Disabled, NoWifi, Waiting, ConnectFailed, PublishFailed, Sent };
 
@@ -114,6 +120,8 @@ struct Stats {
     uint32_t statesSent = 0;
     uint32_t publishFailures = 0;
     uint32_t lastSentMs = 0;
+    uint32_t fastPmSent = 0;
+    uint32_t lastFastPmMs = 0;
 };
 
 // Only try connecting when a new measurement is ready. Never queue stale samples.
@@ -139,8 +147,37 @@ public:
     Result publish(Client &client, const Settings &settings, const Address &ip,
                    uint32_t chip, const char *json, size_t length, uint32_t now,
                    const Device &device = {}) {
+        char topic[24];
+        snprintf(topic, sizeof(topic), "nam/%lu/state", static_cast<unsigned long>(chip));
+        return publishPacket(client, settings, ip, chip, topic, json, length, now,
+                             device, PublishStep::Measurement);
+    }
+
+    template<class Client, class Address>
+    Result publishFastPm(Client &client, const Settings &settings, const Address &ip,
+                         uint32_t chip, const SDS011::FastPmSample &sample, uint32_t now,
+                         const Device &device) {
+        if (!settings.fastPmEnabled() || !device.fastPm) return Result::Disabled;
+        char topic[24], json[96];
+        fastPmTopic(topic, chip);
+        const int length = snprintf(json, sizeof(json),
+                                    "{\"pm10\":%u.%u,\"pm25\":%u.%u,\"sample_ms\":%lu}",
+                                    unsigned(sample.pm10 / 10), unsigned(sample.pm10 % 10),
+                                    unsigned(sample.pm25 / 10), unsigned(sample.pm25 % 10),
+                                    static_cast<unsigned long>(sample.receivedMs));
+        if (length <= 0 || size_t(length) >= sizeof(json)) return Result::PublishFailed;
+        return publishPacket(client, settings, ip, chip, topic, json, length, now,
+                             device, PublishStep::FastPm);
+    }
+
+private:
+    template<class Client, class Address>
+    Result publishPacket(Client &client, const Settings &settings, const Address &ip,
+                         uint32_t chip, const char *topic, const char *json, size_t length,
+                         uint32_t now, const Device &device, PublishStep messageStep) {
         if (!settings.enabled()) return last = Result::Disabled;
-        if (failed && uint32_t(now - failedAt) < 30000) return last = Result::Waiting;
+        const uint32_t retryDelay = device.fastPm ? 5000 : 30000;
+        if (failed && uint32_t(now - failedAt) < retryDelay) return last = Result::Waiting;
         const bool connecting = !client.connected();
         char availability[32];
         if (connecting) {
@@ -163,17 +200,20 @@ public:
         }
         // Stream the existing measurement buffer. The PubSubClient packet buffer
         // only needs to hold CONNECT and the PUBLISH header, not another JSON copy.
-        step = PublishStep::Measurement;
-        char topic[24];
-        snprintf(topic, sizeof(topic), "nam/%lu/state", static_cast<unsigned long>(chip));
-        if (!length || length > UINT16_MAX - sizeof(topic) - 2 ||
+        step = messageStep;
+        if (!length || length > UINT16_MAX - strlen(topic) - 2 ||
             !client.beginPublish(topic, length, false) ||
             client.write(reinterpret_cast<const uint8_t *>(json), length) != length ||
             !client.endPublish()) {
             return failure(Result::PublishFailed, now);
         }
-        ++stats.statesSent;
-        stats.lastSentMs = now;
+        if (messageStep == PublishStep::FastPm) {
+            ++stats.fastPmSent;
+            stats.lastFastPmMs = now;
+        } else {
+            ++stats.statesSent;
+            stats.lastSentMs = now;
+        }
         // Never announce online before a fresh state has been written.
         if (connecting && !client.publish(availability, "online", true)) {
             step = PublishStep::Availability;
@@ -189,6 +229,7 @@ extern Settings settings;
 const Stats &statistics();
 void service();
 void sendMeasurement(const String &data);
+void sendFastPm(const SDS011::FastPmSample &sample);
 const __FlashStringHelper *status();
 const __FlashStringHelper *configMessage(ConfigError error);
 #endif

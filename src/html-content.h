@@ -136,7 +136,7 @@ const char CONFIG_JS[] PROGMEM =
     if (!enabled) return;
     const forget = field('forget'), error = field('error');
     const host = field('host'), port = field('port'), user = field('user'), password = field('password');
-    const inputs = [host, port, user, password, field('discovery')];
+    const inputs = [host, port, user, password, field('discovery'), field('fast_pm')];
     function refresh() {
         for (const input of inputs) input.disabled = !enabled.checked;
         if (forget) {

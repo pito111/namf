@@ -67,7 +67,7 @@ The build produces `builds/ESP8266/latest_home.bin` and `latest_home.elf`. It us
 the checked-in English translations and leaves the other language files alone.
 The standard default environments are unchanged.
 
-The device identifies itself as `NAMF-48rc4-mqtt2-home`. It keeps local HTTP, mDNS,
+The device identifies itself as `NAMF-48rc4-fastpm-home`. It keeps local HTTP, mDNS,
 serial output and sensor control. It disables all HTTP uploads, including
 InfluxDB and the custom API, along with Nettigo diagnostics and automatic
 firmware updates. Imported settings cannot turn these back on. Saving the
@@ -141,15 +141,62 @@ Wi-Fi signal. HTTP-only age, uptime and measurement counters are omitted.
 For example, the following is a shortened payload.
 
 ```json
-{"software_version":"NAMF-48rc4-mqtt2-home","sensordatavalues":[{"value_type":"SDS_P2","value":"1.10"},{"value_type":"signal","value":"-46"}]}
+{"software_version":"NAMF-48rc4-fastpm-home","sensordatavalues":[{"value_type":"SDS_P2","value":"1.10"},{"value_type":"signal","value":"-46"}]}
 ```
 
 Use Home Assistant's MQTT topic listener to check `nam/+/state` across two
 cycles. During an outage, failed samples are dropped.
-The device retries on a subsequent fresh measurement at least
+With the fast PM mode disabled, the device retries on a subsequent fresh measurement at least
 30 seconds after failure. The synchronous connection attempt can briefly
 delay the loop (500 ms TCP timeout, one second MQTT socket timeout). Verify
 sensor timing, heap and recovery from broker downtime on hardware.
+
+#### Fast particulate monitoring
+
+For rapid air-quality changes, enable **Continuous SDS011 (fast PM reporting)**
+in **Configuration → API → Local MQTT**, then save and restart. This option is
+off by default and requires MQTT publishing and the SDS011 sensor to be enabled.
+The sensor runs continuously after its configured warmup and publishes each
+new valid PM frame at approximately 1 Hz to `nam/<id>/pm` using non-retained
+MQTT QoS 0. Permit the existing broker account to publish to this topic.
+
+```json
+{"pm10":3.4,"pm25":1.2,"sample_ms":17290}
+```
+
+`sample_ms` is the frame reception time in milliseconds since boot (wrapping
+at 32 bits). Newly received frames are sent in the main loop, independent of
+the normal measurement interval. Missing, invalid and stale frames are not
+replayed. A silent sensor is restarted after ten seconds without a valid frame,
+following the existing warmup sequence. Broker connection retries in this mode
+use a five-second backoff. The normal `/data.json`, `/metrics` and MQTT
+`nam/<id>/state` snapshot still use the configured measurement interval.
+The snapshot PM values are the arithmetic average of valid continuous frames
+during that interval. HECA control and BME280 measurement scheduling stay intact.
+
+With Home Assistant discovery enabled, the existing PM10 and PM2.5 entity
+identifiers stay the same. Their discovery configuration subscribes to
+`nam/<id>/pm` with ten-second expiry. Both entities use `force_update` to
+record consecutive identical readings, so an InfluxDB integration can store
+the regularly sampled time series. This can produce around 172,800 state
+updates per day for both PM entities at 1 Hz. Include or exclude entities
+from recorder and InfluxDB according to your storage needs. The other
+discovered entities continue to use `nam/<id>/state`.
+
+Continuous sampling removes the scheduled off periods and measurement-window
+delay, but air transport and the SDS011's physical response still take time.
+The [Nova Fitness SDS011 datasheet](https://wifimag.ro/pdf/SDS011.pdf) specifies
+up to approximately 8,000 laser operating hours.
+Continuous use consumes that operating life considerably faster than
+duty-cycled sampling. Disable the option and save/restart to restore the
+previous sampling cycle. Pausing MQTT also pauses the continuous mode while
+retaining its preference.
+
+The fast stream measures particulate concentration. A sudden PM rise can
+have several causes, including smoke and other aerosol sources. Use the
+stream for air-quality notifications, trend analysis and automation.
+For monitoring and analysis, use the [Home Assistant InfluxDB integration](https://www.home-assistant.io/integrations/influxdb/)
+and [Derivative helper](https://www.home-assistant.io/integrations/derivative/).
 
 
 #### Availability and troubleshooting
@@ -161,6 +208,7 @@ the availability topic. No subscriptions are needed by the sensor.
 | Topic | Retained | Content |
 | --- | --- | --- |
 | `nam/<id>/state` | No | Current measurement JSON |
+| `nam/<id>/pm` | No | Fresh PM10 and PM2.5 frame, when continuous PM is enabled |
 | `nam/<id>/availability` | Yes | `online` after the first fresh state on each connection, `offline` via broker Last Will on an unexpected disconnect |
 | `homeassistant/device/nam_<id>/config` | Yes | Device discovery configuration, only when enabled |
 
@@ -178,6 +226,8 @@ The MQTT section on `/status` shows connection and publish failures, successful
 connections, states sent, time since the last send and discovery mode. Counters
 start over at boot. States sent counts complete local writes. QoS 0 has no
 delivery acknowledgement. Confirm receipt with a separate subscriber.
+Continuous PM also reports the separate fast-topic message count and the
+milliseconds since the last fast publish.
 
 For a hardware check, compare two consecutive messages with `/data.json`.
 Interrupt only this device's broker connection and check that HTTP readings

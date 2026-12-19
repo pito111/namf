@@ -85,7 +85,8 @@ struct MockClient {
         return online;
     }
     bool publish(const char *name, const char *payload, bool retained) {
-        if (!retained || strcmp(payload, "online") || topic.find("/state") == std::string::npos)
+        if (!retained || strcmp(payload, "online") ||
+            (topic.find("/state") == std::string::npos && topic.find("/pm") == std::string::npos))
             return false;
         ++onlineCount;
         onlineTopic = name;
@@ -208,6 +209,107 @@ void test_discovery_for_registered_sensors_only() {
     TEST_ASSERT_EQUAL(3, doc["components"].size());
     TEST_ASSERT_FALSE(doc["components"]["signal"].isNull());
     TEST_ASSERT_TRUE(doc["components"]["HECA_dc"].isNull());
+}
+
+void test_fast_pm_buffer_accepts_only_fresh_valid_frames() {
+    SDS011::FastPmBuffer buffer;
+    SDS011::FastPmSample sample{};
+    buffer.reset(UINT32_MAX - 1000);
+    TEST_ASSERT_FALSE(buffer.take(0, sample));
+    TEST_ASSERT_FALSE(buffer.add(34, 12, UINT32_MAX-1001));
+    TEST_ASSERT_FALSE(buffer.add(-1, 23, 0));
+    TEST_ASSERT_FALSE(buffer.add(10000, 23, 0));
+    TEST_ASSERT_FALSE(buffer.stalled(8998));
+    TEST_ASSERT_TRUE(buffer.stalled(8999));
+    TEST_ASSERT_TRUE(buffer.add(34, 12, 10000));
+    TEST_ASSERT_TRUE(buffer.add(49, 25, 11000));
+    TEST_ASSERT_TRUE(buffer.take(11010, sample));
+    TEST_ASSERT_EQUAL(49, sample.pm10);
+    TEST_ASSERT_EQUAL(25, sample.pm25);
+    TEST_ASSERT_EQUAL(11000, sample.receivedMs);
+    TEST_ASSERT_FALSE(buffer.take(11011, sample));
+    TEST_ASSERT_TRUE(buffer.add(0, 0, 12000));
+    TEST_ASSERT_FALSE(buffer.take(14001, sample));
+    buffer.reset(UINT32_MAX-101);
+    TEST_ASSERT_TRUE(buffer.add(5, 2, UINT32_MAX-100));
+    TEST_ASSERT_TRUE(buffer.take(200, sample));
+    buffer.reset(201);
+    TEST_ASSERT_FALSE(buffer.take(202, sample));
+}
+
+void test_fast_pm_mode_migrates_and_survives_pause() {
+    Settings config;
+    TEST_ASSERT_TRUE(config.apply({"10.0.0.1", "1883", "u", "p", true, true, false}) == ConfigError::None);
+    TEST_ASSERT_FALSE(config.fastPmEnabled());
+    TEST_ASSERT_TRUE(config.apply({"10.0.0.1", "1883", "u", "", true, true, false, true}) == ConfigError::None);
+    TEST_ASSERT_TRUE(config.fastPmEnabled());
+    TEST_ASSERT_TRUE(config.apply({"", "", "", "", false, false, false}) == ConfigError::None);
+    TEST_ASSERT_FALSE(config.fastPmEnabled());
+    TEST_ASSERT_TRUE(config.fastPm);
+    std::string out = "{";
+    config.appendToConfig(out, false);
+    out += "\"dummy\":true}";
+    JsonDocument doc;
+    TEST_ASSERT_FALSE(deserializeJson(doc, out));
+    Settings migrated;
+    migrated.load(doc.as<JsonObjectConst>());
+    TEST_ASSERT_FALSE(migrated.fastPmEnabled());
+    TEST_ASSERT_TRUE(migrated.fastPm);
+    TEST_ASSERT_TRUE(migrated.apply({"10.0.0.1", "1883", "u", "", true, true, false, true}) == ConfigError::None);
+    TEST_ASSERT_TRUE(migrated.fastPmEnabled());
+    TEST_ASSERT_TRUE(migrated.apply({"", "", "", "", false, false, true}) == ConfigError::None);
+    TEST_ASSERT_FALSE(migrated.fastPm);
+}
+
+void test_fast_pm_keeps_entity_ids_and_splits_topics() {
+    JsonDocument doc;
+    TEST_ASSERT_TRUE(discoveryPayload(doc, 42, {"v1", true, true, true, 60000, true}));
+    TEST_ASSERT_TRUE(doc["state_topic"].isNull());
+    auto components = doc["components"].as<JsonObjectConst>();
+    TEST_ASSERT_EQUAL(11, components.size());
+    for (JsonPairConst field : components) {
+        const auto id = std::string("nam_42_") + field.key().c_str();
+        TEST_ASSERT_EQUAL_STRING(id.c_str(), field.value()["unique_id"].as<const char *>());
+        const bool pm = field.key() == "SDS_P1" || field.key() == "SDS_P2";
+        TEST_ASSERT_EQUAL_STRING(pm ? "nam/42/pm" : "nam/42/state", field.value()["state_topic"].as<const char *>());
+        TEST_ASSERT_EQUAL(pm ? 10 : 180, field.value()["expire_after"].as<int>());
+        TEST_ASSERT_EQUAL(pm, field.value()["force_update"] | false);
+    }
+    TEST_ASSERT_NOT_NULL(strstr(components["SDS_P1"]["value_template"].as<const char *>(), "value_json.pm10"));
+    TEST_ASSERT_NOT_NULL(strstr(components["SDS_P2"]["value_template"].as<const char *>(), "value_json.pm25"));
+}
+
+void test_fast_pm_publishes_with_same_connection_and_recovers_quickly() {
+    MockClient client;
+    Publisher publisher;
+    Settings config;
+    TEST_ASSERT_TRUE(config.apply({"10.0.0.1", "1883", "", "", true, true, false, true}) == ConfigError::None);
+    const Device device{"v1", true, true, true, 60000, true};
+    auto send = [&](uint32_t t, uint16_t pm10) {
+        return publisher.publishFastPm(client, config, 1, 42, {pm10, 12, t}, t, device);
+    };
+    TEST_ASSERT_TRUE(send(1000, 34) == Result::Sent);
+    TEST_ASSERT_EQUAL_STRING("nam/42/pm", client.topic.c_str());
+    TEST_ASSERT_EQUAL_STRING("{\"pm10\":3.4,\"pm25\":1.2,\"sample_ms\":1000}", client.body.c_str());
+    TEST_ASSERT_FALSE(client.retain);
+    TEST_ASSERT_EQUAL(1, client.onlineCount);
+    TEST_ASSERT_EQUAL(1, client.configCount);
+    TEST_ASSERT_TRUE(send(2000, 37) == Result::Sent);
+    TEST_ASSERT_TRUE(publisher.publish(client, config, 1, 42, "{}", 2, 2001, device) == Result::Sent);
+    TEST_ASSERT_EQUAL(1, client.attempts);
+    TEST_ASSERT_EQUAL(2, publisher.stats.fastPmSent);
+    TEST_ASSERT_EQUAL(1, publisher.stats.statesSent);
+    client.online = false;
+    client.accept = false;
+    TEST_ASSERT_TRUE(send(3000, 40) == Result::ConnectFailed);
+    client.accept = true;
+    TEST_ASSERT_TRUE(send(7999, 50) == Result::Waiting);
+    TEST_ASSERT_TRUE(send(8000, 60) == Result::Sent);
+    TEST_ASSERT_EQUAL_STRING("{\"pm10\":6.0,\"pm25\":1.2,\"sample_ms\":8000}", client.body.c_str());
+    TEST_ASSERT_EQUAL(3, publisher.stats.fastPmSent);
+    TEST_ASSERT_EQUAL(8000, publisher.stats.lastFastPmMs);
+    config.fastPm = false;
+    TEST_ASSERT_TRUE(send(9000, 70) == Result::Disabled);
 }
 
 void test_partial_discovery_stops_before_state() {
@@ -345,6 +447,10 @@ int main() {
     RUN_TEST(test_broker_failure_and_retry_across_millis_wrap);
     RUN_TEST(test_discovery_on_connection_and_reconnect);
     RUN_TEST(test_discovery_for_registered_sensors_only);
+    RUN_TEST(test_fast_pm_buffer_accepts_only_fresh_valid_frames);
+    RUN_TEST(test_fast_pm_mode_migrates_and_survives_pause);
+    RUN_TEST(test_fast_pm_keeps_entity_ids_and_splits_topics);
+    RUN_TEST(test_fast_pm_publishes_with_same_connection_and_recovers_quickly);
     RUN_TEST(test_partial_discovery_stops_before_state);
     RUN_TEST(test_failed_first_state_never_marks_online);
     RUN_TEST(test_failed_online_is_retried_on_reconnect);
