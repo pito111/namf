@@ -1,6 +1,11 @@
 # NAM KIT 0.3.3 · USB backup, flashing and rollback
 
-Use the verified ESP8266 home baseline on the same board you backed up. This guide assumes Linux and Bash or Zsh, the local PlatformIO cache and esptool.py 3.0. All write commands are separate from the backup. Stop at any error. Never use erase_flash, uploadfs or a full-chip erase for this test.
+Use the verified ESP8266 home baseline on the same board you backed up. Choose one procedure.
+
+- **[Linux host with standalone esptool 5.7.0](USB-host.md)** works with a copied firmware package. This is the procedure tested on the 16 MiB KIT 0.3.3.
+- **Local PlatformIO worktree with esptool.py 3.0** uses the commands below in Bash or Zsh. The cached tool has different command names. Its full 16 MiB backup has only been simulated.
+
+All write commands are separate from the backup. Stop at any error. Never use erase_flash, uploadfs or a full-chip erase for this test.
 
 ## 1. Prepare
 
