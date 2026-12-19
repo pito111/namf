@@ -77,10 +77,10 @@ def check_image(project, log):
     data = image.read_bytes()
     nm = CORE / "packages/toolchain-xtensa/bin/xtensa-lx106-elf-nm"
     symbols = subprocess.check_output([nm, "-C", image.with_suffix(".elf")], text=True)
-    for endpoint in (b"/data.json", b"/values", b"/metrics", b"/config", b"/status", b"local_ntp"):
+    for endpoint in (b"/data.json", b"/values", b"/metrics", b"/config", b"/status", b"local_ntp", b"mqtt_host", b"nam/%lu/state"):
         if endpoint not in data:
             raise RuntimeError(f"Missing endpoint or setting {endpoint!r}")
-    for handler in ("HECA::getResults(", "BME280::results(", "SDS011::results(", "webserver_data_json("):
+    for handler in ("HECA::getResults(", "BME280::results(", "SDS011::results(", "webserver_data_json(", "LocalMqtt::sendMeasurement("):
         if handler not in symbols:
             raise RuntimeError(f"Missing handler {handler}")
     for host in (b"api.sensor.community", b"fw.nettigo.pl", b"et-dev.nettigo.pl", b"et.nettigo.pl",

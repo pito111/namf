@@ -1,7 +1,7 @@
 #pragma once
 
 namespace cfg {
-    // Neither saved settings nor web requests can enable outbound services.
+    // The legacy external services stay disabled, including after a web import.
     constexpr bool send2dusti = false;
     constexpr bool send2madavi = false;
     constexpr bool send2sensemap = false;

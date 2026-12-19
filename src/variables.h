@@ -10,8 +10,8 @@
 #define SOFTWARE_VERSION_SHORT "boot"
 #elif defined(NAM_LOCAL_ONLY)
 #include "system/home_profile.h"
-#define SOFTWARE_VERSION  "NAMF-48rc4-home"
-#define SOFTWARE_VERSION_SHORT "48rc4-home"
+#define SOFTWARE_VERSION  "NAMF-48rc4-mqtt-home"
+#define SOFTWARE_VERSION_SHORT "48rc4-mqtt-home"
 #else
 #define SOFTWARE_VERSION  "NAMF-48rc4"
 #define SOFTWARE_VERSION_SHORT "48rc4"

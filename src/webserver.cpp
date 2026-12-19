@@ -4,6 +4,9 @@
 
 #include "webserver.h"
 #include "network.h"
+#ifdef NAM_LOCAL_ONLY
+#include "system/local_mqtt.h"
+#endif
 #include <testable.h>
 #ifdef NAM_LORAWAN
 #include "lora/lorawan.h"
@@ -522,6 +525,17 @@ void webserver_config(){
             return;
         }
     }
+    if (server.method() == HTTP_POST && server.hasArg(F("mqtt_host"))) {
+        if (!LocalMqtt::settings.update(server.arg(F("mqtt_host")).c_str(),
+                                        server.arg(F("mqtt_port")).c_str(),
+                                        server.arg(F("mqtt_user")).c_str(),
+                                        server.arg(F("mqtt_password")).c_str())) {
+            server.send(400, FPSTR(TXT_CONTENT_TYPE_TEXT_PLAIN),
+                        F("Check MQTT private IPv4, port (1-65535) and credentials. "
+                          "Re-enter the password when changing broker, port or user."));
+            return;
+        }
+    }
 #endif
 
     server.sendHeader(F("Cache-Control"), F("no-cache, no-store, must-revalidate"));
@@ -678,6 +692,16 @@ void webserver_config(){
         formSectionHeader(page_content, F("Local network only"));
         page_content.concat(F("<div class='row'>External APIs, diagnostics uploads and automatic updates are disabled.</div>"));
         page_content.concat(formInputGrid(F("local_ntp"), F("Local NTP server (private IPv4, blank to disable)"), local_ntp, 15));
+        const auto &mqtt = LocalMqtt::settings;
+        formSectionHeader(page_content, F("Local MQTT"));
+        page_content.concat(F("<div class='row'>Unencrypted MQTT for a trusted LAN. "
+                              "Clear the broker to disable publishing and remove credentials.</div>"));
+        page_content.concat(formInputGrid(F("mqtt_host"), F("Broker (private IPv4)"), mqtt.broker, 15));
+        page_content.concat(formInputGrid(F("mqtt_port"), F("Port"), String(mqtt.port), 5));
+        String mqttUser(mqtt.user);
+        mqttUser.replace("&", "&amp;");
+        page_content.concat(formInputGrid(F("mqtt_user"), F("Username (blank for anonymous)"), mqttUser, 48));
+        page_content.concat(formHTMLPasswordGrid(F("mqtt_password"), F("Password (blank keeps existing)"), "", 96));
 #endif
         page_content.concat(formCheckboxGrid("send2csv", tmpl(FPSTR(INTL_SEND_TO), F("CSV")), send2csv));
 #ifndef NAM_LOCAL_ONLY
@@ -1240,6 +1264,10 @@ void webserver_status_page(void) {
     page_content.concat(table_row_from_value(F("NAM"), F("Internet connection"),String(NAMNetwork::internet()), ""));
 #else
     page_content.concat(table_row_from_value(F("NAM"), F("Network profile"), F("Local only"), ""));
+    page_content.concat(table_row_from_value(F("MQTT"), F("Status"), LocalMqtt::status(), ""));
+    if (LocalMqtt::settings.enabled()) {
+        page_content.concat(table_row_from_value(F("MQTT"), F("Topic"), String(F("nam/")) + esp_chipid() + F("/state"), ""));
+    }
 #endif
 #ifdef NAM_LORAWAN
     String tmp1;

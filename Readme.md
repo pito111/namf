@@ -59,7 +59,7 @@ The build produces `builds/ESP8266/latest_home.bin` and `latest_home.elf`. It us
 the checked-in English translations and leaves the other language files alone.
 The standard default environments are unchanged.
 
-The device identifies itself as `NAMF-48rc4-home`. It keeps local HTTP, mDNS,
+The device identifies itself as `NAMF-48rc4-mqtt-home`. It keeps local HTTP, mDNS,
 serial output and sensor control. It disables all HTTP uploads, including
 InfluxDB and the custom API, along with Nettigo diagnostics and automatic
 firmware updates. Imported settings cannot turn these back on. Saving the
@@ -78,7 +78,53 @@ The configuration stored on the device still contains the credentials.
 When importing a NAMF-47 web export, the firmware ignores the old `****`
 placeholders for Wi-Fi and AP passwords. These exports cannot restore
 missing passwords to an erased device.
-This profile does not include MQTT yet.
+
+#### Local MQTT publishing
+
+MQTT starts disabled, including after migration from NAMF-47 or the home
+baseline. Existing HTTP endpoints and the native Home Assistant integration
+remain available. Only the `nam_home` environment includes PubSubClient 2.8.0.
+If you are provisioning a cache from the baseline, install this dependency once
+in the MQTT worktree before running the offline scripts.
+
+```sh
+PLATFORMIO_CORE_DIR="$PWD/.pio/core" PLATFORMIO_SETTING_ENABLE_TELEMETRY=no \
+  pio pkg install --library "knolleary/PubSubClient@2.8.0" --storage-dir .pio/libdeps/nam_home --no-save
+./scripts/verify.sh
+```
+
+1. On a trusted LAN open **Configuration → API → Local MQTT**. Enter the private
+   IPv4 address of the Mosquitto host and its TCP port (default 1883).
+2. Enter a dedicated broker username and password. Both may be empty for an
+   anonymous broker. Use an account with publish access only to this device's
+   state topic. HTTP configuration and MQTT transport are unencrypted. The
+   password is stored in the device flash and omitted from web exports.
+3. Save and restart. Wait one measurement interval. Check **MQTT** on
+   `/status` for the connection state and actual topic. To stop publishing
+   and clear credentials, erase the broker address and save again.
+
+A blank password keeps the saved one only when the address, port and username
+are unchanged. Re-enter it after changing any of those fields. JSON imports
+leave MQTT settings untouched. Protect the configuration interface and backups.
+
+The client ID is `nam-<decimal chip ID>`. Each completed measurement publishes
+one non-retained QoS 0 message to `nam/<decimal chip ID>/state`. The JSON contains
+`software_version` and the same `sensordatavalues` array as `/data.json`, including
+Wi-Fi signal. HTTP-only age, uptime and measurement counters are omitted.
+For example, the following is a shortened payload.
+
+```json
+{"software_version":"NAMF-48rc4-mqtt-home","sensordatavalues":[{"value_type":"SDS_P2","value":"1.10"},{"value_type":"signal","value":"-46"}]}
+```
+
+Use Home Assistant's MQTT topic listener to check `nam/+/state` across two
+cycles. The first release publishes measurements only. MQTT discovery and
+availability messages are separate features. During an outage, failed samples
+are dropped. The device retries on a subsequent fresh measurement at least
+30 seconds after failure. The synchronous connection attempt can briefly
+delay the loop (500 ms TCP timeout, one second MQTT socket timeout). Verify
+sensor timing, heap and recovery from broker downtime on hardware.
+
 
 ### Firmware web interface
 

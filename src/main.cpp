@@ -12,6 +12,9 @@
 #include "system/scheduler.h"
 #include "system/components.h"
 #include "network.h"
+#ifdef NAM_LOCAL_ONLY
+#include "system/local_mqtt.h"
+#endif
 
 #ifdef NAM_LORAWAN
 #include "lora/lorawan.h"
@@ -954,6 +957,9 @@ void loop() {
         clearFactoryResetMarkers();
     }
     NAMNetwork::process();
+#ifdef NAM_LOCAL_ONLY
+    LocalMqtt::service();
+#endif
 #ifdef ARDUINO_ARCH_ESP8266
     MDNS.update();
 #endif
@@ -1142,6 +1148,10 @@ void loop() {
 		starttime = millis();                               // store the start time
 		first_cycle = false;
 		count_sends += 1;
+#ifdef NAM_LOCAL_ONLY
+        // Start the next interval before attempting a broker connection.
+        LocalMqtt::sendMeasurement(data);
+#endif
 
 		resetMemoryStats();
 	}

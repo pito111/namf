@@ -6,6 +6,9 @@
 #include <testable.h>
 #include "system/scheduler.h"
 #include "system/config_input.h"
+#ifdef NAM_LOCAL_ONLY
+#include "system/local_mqtt.h"
+#endif
 
 extern const char UNIT_PERCENT[] PROGMEM = "%";
 extern const char UNIT_CELCIUS[] PROGMEM = "°C";
@@ -305,6 +308,7 @@ String getConfigString(boolean maskPwd) {
     json_string += Var2Json(F("static_dns"), static_dns);
 #ifdef NAM_LOCAL_ONLY
     json_string += Var2Json(F("local_ntp"), local_ntp);
+    LocalMqtt::settings.appendToConfig(json_string, maskPwd);
 #endif
 
 #ifdef NAM_LORAWAN
@@ -642,6 +646,9 @@ int readAndParseConfigFile(File configFile) {
     JsonDocument doc;
     if (!configFile || !ConfigInput::read(doc, configFile, false)) return -1;
     configFile.close();
+#ifdef NAM_LOCAL_ONLY
+    LocalMqtt::settings.load(doc["mqtt"].as<JsonObjectConst>());
+#endif
     applyConfig(doc);
     return 0;
 }

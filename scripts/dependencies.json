@@ -25,6 +25,7 @@
     "ESP8266 and ESP32 OLED driver for SSD1306 displays": "4.4.1",
     "LiquidCrystal_I2C": "1.1.4",
     "OneWire": "2.3.8",
+    "PubSubClient": "2.8.0",
     "Sensirion Core": "0.7.3",
     "Sensirion I2C SPS30": "1.0.0",
     "TinyGPSPlus": "81ba32cc9ac63a8e4c20ae624ac48513766c88fc",

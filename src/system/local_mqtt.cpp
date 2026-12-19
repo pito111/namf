@@ -1,0 +1,47 @@
+#ifdef NAM_LOCAL_ONLY
+#include <Arduino.h>
+#include <ESP8266WiFi.h>
+#include <PubSubClient.h>
+#include "local_mqtt.h"
+
+namespace LocalMqtt {
+Settings settings;
+static Publisher publisher;
+static WiFiClient socketClient;
+static PubSubClient client(socketClient);
+
+void service() {
+    if (!settings.enabled()) return;
+    if (!WiFi.isConnected()) {
+        if (socketClient.connected()) socketClient.abort();
+        publisher.last = Result::NoWifi;
+        return;
+    }
+    if (client.connected()) client.loop();
+}
+
+void sendMeasurement(const String &data) {
+    if (!settings.enabled() || !WiFi.isConnected()) return;
+    IPAddress address;
+    if (!isPrivateIPv4(settings.broker) || !address.fromString(settings.broker)) return;
+    socketClient.setTimeout(500);
+    const auto result = publisher.publish(client, settings, address, ESP.getChipId(),
+                                          data.c_str(), data.length(), millis());
+    // A partial PUBLISH must never be followed by another packet on this stream.
+    if (result == Result::PublishFailed || result == Result::ConnectFailed)
+        socketClient.abort();
+}
+
+const __FlashStringHelper *status() {
+    if (!settings.enabled()) return F("Disabled");
+    switch (publisher.last) {
+        case Result::NoWifi: return F("Wi-Fi offline");
+        case Result::ConnectFailed: return F("Connection failed");
+        case Result::PublishFailed: return F("Publish failed");
+        case Result::Waiting: return F("Waiting to retry");
+        case Result::Sent: return client.connected() ? F("Connected") : F("Disconnected");
+        default: return F("Waiting for measurement");
+    }
+}
+} // namespace LocalMqtt
+#endif
