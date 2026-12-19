@@ -34,7 +34,7 @@ class FlashTest(unittest.TestCase):
         self.board.write_bytes((self.old / "firmware.bin").read_bytes())
         self.log = self.root / "usb.log"
         (self.state / "config.json").write_text(json.dumps({
-            "mac": "48:3f:da:62:1c:0c", "flash_size_mb": 4,
+            "mac": "02:00:00:00:00:01", "flash_size_mb": 4,
             "backup_dir": "../backup", "previous_package": "../artifacts/old",
         }))
         mock = self.root / "esptool"
@@ -48,7 +48,7 @@ board = Path(os.environ["MOCK_BOARD"])
 if args == ["version"]:
     print("esptool v5.7.0")
 elif "flash-id" in args:
-    print("MAC: " + os.environ.get("MOCK_MAC", "48:3f:da:62:1c:0c"))
+    print("MAC: " + os.environ.get("MOCK_MAC", "02:00:00:00:00:01"))
     print("Detected flash size: 4MB")
 elif "verify-flash" in args:
     sys.exit(0 if board.read_bytes() == Path(args[-1]).read_bytes() else 1)
