@@ -1,5 +1,8 @@
 #include "sds011.h"
 #include "../lib/testable/testable.h"
+#ifdef NAM_LOCAL_ONLY
+#include "system/local_mqtt.h"
+#endif
 
 namespace SDS011 {
     const char KEY[]
@@ -22,6 +25,11 @@ namespace SDS011 {
     unsigned long pm10Sum, pm25Sum = 0;
     unsigned readingCount = 0;
     SerialSDS channelSDS(serialSDS);
+#ifdef NAM_LOCAL_ONLY
+    static FastPmBuffer fastSamples;
+
+    static bool fastMode() { return enabled && LocalMqtt::settings.fastPmEnabled(); }
+#endif
     bool hardwareWatchdog = 0;
     byte hwWtdgFailedReadings = 0; //after SDS restart this counter is reset, failedReadings is global
     byte hwWtdgCycles = 0; //how many times watchdog took action
@@ -54,7 +62,10 @@ namespace SDS011 {
         READ,       // 8 start reading
         READING,    // 9 run and collect data
         STOP,        // 10 turn off
-        AFTER_READING
+        AFTER_READING,
+#ifdef NAM_LOCAL_ONLY
+        FAST_WARMUP, FAST_READING,
+#endif
 
     } SDS011State;
 
@@ -428,6 +439,16 @@ namespace SDS011 {
     unsigned long processState() {
         int pm25, pm10 = -1;
         unsigned long t = time2Measure();
+#ifdef NAM_LOCAL_ONLY
+        if ((sensorState == FAST_WARMUP || sensorState == FAST_READING) && !fastMode()) {
+            channelSDS.setMeasureMode(false);
+            fastSamples.reset(millis());
+            resetReadings();
+            is_SDS_running = SDS_cmd(PmSensorCmd::Stop);
+            updateState(OFF);
+            return 20;
+        }
+#endif
 //        if (t>1000) t -= 200;
         switch (sensorState) {
             case POWERON:
@@ -441,6 +462,14 @@ namespace SDS011 {
                 delay(500);
                 is_SDS_running = SDS_cmd(PmSensorCmd::VersionDate);
                 resetReadings();
+#ifdef NAM_LOCAL_ONLY
+                if (fastMode()) {
+                    channelSDS.setMeasureMode(false);
+                    fastSamples.reset(millis());
+                    updateState(FAST_WARMUP);
+                    return 20;
+                }
+#endif
                 updateState(POST);
                 return 100;
             case POST:
@@ -467,7 +496,11 @@ namespace SDS011 {
                     }
                     return 10;
                 }
-                if (t < warmupTime + readTime + SDS011_END_TIME)   //aim to finish 2 sec before readingTime
+                if (
+#ifdef NAM_LOCAL_ONLY
+                    fastMode() ||
+#endif
+                    t < warmupTime + readTime + SDS011_END_TIME)
                     updateState(START);
                 return 10;
             case HARDWARE_RESTART:
@@ -492,6 +525,14 @@ namespace SDS011 {
                 return 10;
             case START:
                 is_SDS_running = SDS_cmd(PmSensorCmd::Start);
+#ifdef NAM_LOCAL_ONLY
+                if (fastMode()) {
+                    channelSDS.setMeasureMode(false);
+                    fastSamples.reset(millis());
+                    updateState(FAST_WARMUP);
+                    return 20;
+                }
+#endif
                 updateState(WARMUP);
                 return 100;
             case WARMUP:
@@ -521,12 +562,48 @@ namespace SDS011 {
                 is_SDS_running = SDS_cmd(PmSensorCmd::Stop);
                 updateState(AFTER_READING);
                 return 100;
+            case AFTER_READING:
+#ifdef NAM_LOCAL_ONLY
+                if (fastMode()) updateState(OFF);
+#endif
+                return 1000;
+#ifdef NAM_LOCAL_ONLY
+            case FAST_WARMUP:
+                // Discard all warmup frames, including a frame buffered before
+                // the end of warmup. The next valid frame is the first report.
+                channelSDS.fetchReading(pm10, pm25);
+                if (msSince(stateChangeTime) >= warmupTime) {
+                    fastSamples.reset(millis());
+                    channelSDS.setMeasureMode(true);
+                    updateState(FAST_READING);
+                }
+                return 20;
+            case FAST_READING: {
+                unsigned long receivedAt;
+                if (channelSDS.fetchReading(pm10, pm25, &receivedAt) &&
+                    fastSamples.add(pm10, pm25, receivedAt)) {
+                    storeReadings(pm10, pm25);
+                }
+                if (fastSamples.stalled(millis())) {
+                    // Retry the start command and warmup on a silent sensor.
+                    // The existing hardware watchdog still runs via OFF.
+                    fastSamples.reset(millis());
+                    channelSDS.setMeasureMode(false);
+                    updateState(OFF);
+                }
+                return 20;
+            }
+#endif
             default:
                 return 1000;
         }
     }
 
     void results(String &res) {
+#ifdef NAM_LOCAL_ONLY
+        if (!enabled) return;
+        if (fastMode()) processReadings();
+#endif
         if (last_value_SDS_P2 != -1 && last_value_SDS_P1 != -1) {
             res.concat(Value2Json(F("SDS_P1"), String(last_value_SDS_P1)));
             res.concat(Value2Json(F("SDS_P2"), String(last_value_SDS_P2)));
@@ -548,9 +625,18 @@ namespace SDS011 {
     }
 
     void afterSend (bool status) {
-        //Make sure SDS011 sensor is OFF
-        SDS_cmd(PmSensorCmd::Stop);
-        updateState(OFF);
+#ifdef NAM_LOCAL_ONLY
+        if (fastMode()) {
+            // The fan and laser stay on. Start a new periodic average.
+            resetReadings();
+        } else {
+#endif
+            // Make sure the duty-cycled sensor is off.
+            SDS_cmd(PmSensorCmd::Stop);
+            updateState(OFF);
+#ifdef NAM_LOCAL_ONLY
+        }
+#endif
 
         // alarm on pin 7 of expander
         if (hardwareWatchdog && trackValue > 0) {
@@ -564,11 +650,22 @@ namespace SDS011 {
             EXPANDER::setPin(7,alarm);
         }
     }
+#ifdef NAM_LOCAL_ONLY
+    bool takeFastPmSample(FastPmSample &sample) {
+        return fastMode() && sensorState == FAST_READING && fastSamples.take(millis(), sample);
+    }
+#endif
     void getStatusReport(String &res) {
         if (!enabled) return;
 
         res.concat(FPSTR(EMPTY_ROW));
         res.concat(table_row_from_value(F("SDS011"), F("Status"), String(sensorState), ""));
+#ifdef NAM_LOCAL_ONLY
+        if (fastMode()) {
+            res.concat(table_row_from_value(F("SDS011"), F("Sampling mode"),
+                                            sensorState == FAST_READING ? F("Continuous") : F("Continuous (starting)"), ""));
+        }
+#endif
         res.concat(table_row_from_value(F("SDS011"), F("Status change"), String(millis() - stateChangeTime), ""));
         res.concat(table_row_from_value(F("SDS011"), F("Version data"), SDS_version_date(), ""));
         res.concat(table_row_from_value(F("SDS011"), FPSTR(INTL_SDS011_FAILED_READINGS), String(failedReadings)+F("/")+String(readings), ""));
@@ -622,6 +719,11 @@ namespace SDS011 {
         switch (e) {
             case SimpleScheduler::STOP:
                 is_SDS_running = SDS_cmd(PmSensorCmd::Stop);
+#ifdef NAM_LOCAL_ONLY
+                fastSamples.reset(millis());
+                channelSDS.setMeasureMode(false);
+                updateState(POWERON);
+#endif
                 return 0;
             case SimpleScheduler::INIT:
                 readings = failedReadings = 0;

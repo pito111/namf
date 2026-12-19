@@ -979,6 +979,12 @@ void loop() {
 //        wificonfig_loop_update = millis();
 //    }
 	scheduler.process();
+#ifdef NAM_LOCAL_ONLY
+    // Send only a newly received, checksum-valid SDS011 frame. The periodic
+    // aggregate and other sensor results keep their existing reporting cycle.
+    SDS011::FastPmSample fastPmSample;
+    if (SDS011::takeFastPmSample(fastPmSample)) LocalMqtt::sendFastPm(fastPmSample);
+#endif
 
 	if (last_micro != 0) {
 		unsigned long diff_micro = act_micro - last_micro;

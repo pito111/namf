@@ -531,7 +531,7 @@ void webserver_config(){
             server.arg(F("mqtt_host")).c_str(), server.arg(F("mqtt_port")).c_str(),
             server.arg(F("mqtt_user")).c_str(), server.arg(F("mqtt_password")).c_str(),
             server.arg(F("mqtt_enabled")) == "1", server.arg(F("mqtt_discovery")) == "1",
-            server.arg(F("mqtt_forget")) == "1"
+            server.arg(F("mqtt_forget")) == "1", server.arg(F("mqtt_fast_pm")) == "1"
         });
         if (error != LocalMqtt::ConfigError::None) {
             server.send(400, FPSTR(TXT_CONTENT_TYPE_TEXT_PLAIN), LocalMqtt::configMessage(error));
@@ -720,6 +720,10 @@ void webserver_config(){
                                           : F("Enter both credentials unless your broker allows anonymous access."));
         page_content.concat(F("</div>"));
         page_content.concat(formCheckboxGrid("mqtt_discovery", F("Home Assistant MQTT discovery"), mqtt.discovery));
+        page_content.concat(formCheckboxGrid("mqtt_fast_pm", F("Continuous SDS011 (fast PM reporting)"), mqtt.fastPm));
+        page_content.concat(F("<div class='row'>With SDS011 enabled, publish fresh PM2.5/PM10 about once per second after warmup. "
+                              "The fan and laser run continuously, which reduces sensor service life. "
+                              "Other measurements keep their normal interval.</div>"));
         page_content.concat(F("<div id='mqtt_error' class='row' role='alert' style='color:#a00'></div>"));
 #endif
         page_content.concat(formCheckboxGrid("send2csv", tmpl(FPSTR(INTL_SEND_TO), F("CSV")), send2csv));
@@ -1288,6 +1292,12 @@ void webserver_status_page(void) {
         const auto &stats = LocalMqtt::statistics();
         page_content.concat(table_row_from_value(F("MQTT"), F("Topic"), String(F("nam/")) + esp_chipid() + F("/state"), ""));
         page_content.concat(table_row_from_value(F("MQTT"), F("Discovery"), LocalMqtt::settings.discovery ? F("Enabled") : F("Disabled"), ""));
+        if (LocalMqtt::settings.fastPmEnabled()) {
+            page_content.concat(table_row_from_value(F("MQTT"), F("Fast PM topic"), String(F("nam/")) + esp_chipid() + F("/pm"), ""));
+            page_content.concat(table_row_from_value(F("MQTT"), F("Fast PM messages"), String(stats.fastPmSent), ""));
+            if (stats.fastPmSent)
+                page_content.concat(table_row_from_value(F("MQTT"), F("Last fast PM sent"), String(msSince(stats.lastFastPmMs)), F("ms ago")));
+        }
         page_content.concat(table_row_from_value(F("MQTT"), F("Connections"), String(stats.connections), ""));
         page_content.concat(table_row_from_value(F("MQTT"), F("Connection failures"), String(stats.connectFailures), ""));
         page_content.concat(table_row_from_value(F("MQTT"), F("States sent"), String(stats.statesSent), ""));

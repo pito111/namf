@@ -14,10 +14,15 @@ struct Device {
     bool heca;
     bool bme;
     uint32_t intervalMs = 60000;
+    bool fastPm = false;
 };
 
 inline void availabilityTopic(char (&topic)[32], uint32_t chip) {
     snprintf(topic, sizeof(topic), "nam/%lu/availability", static_cast<unsigned long>(chip));
+}
+
+inline void fastPmTopic(char (&topic)[24], uint32_t chip) {
+    snprintf(topic, sizeof(topic), "nam/%lu/pm", static_cast<unsigned long>(chip));
 }
 
 inline bool discoveryPayload(JsonDocument &doc, uint32_t chip, const Device &device) {
@@ -32,8 +37,11 @@ inline bool discoveryPayload(JsonDocument &doc, uint32_t chip, const Device &dev
     dev["model"] = "Nettigo Air Monitor";
     dev["sw_version"] = device.version;
     doc["origin"]["name"] = "NAMF";
-    snprintf(text, sizeof(text), "nam/%lu/state", id);
-    doc["state_topic"] = text;
+    char stateTopic[24];
+    snprintf(stateTopic, sizeof(stateTopic), "nam/%lu/state", id);
+    char pmTopic[24];
+    fastPmTopic(pmTopic, chip);
+    if (!device.fastPm) doc["state_topic"] = stateTopic;
     char availability[32];
     availabilityTopic(availability, chip);
     doc["availability_topic"] = availability;
@@ -43,7 +51,7 @@ inline bool discoveryPayload(JsonDocument &doc, uint32_t chip, const Device &dev
     auto components = doc["components"].to<JsonObject>();
 
     auto sensor = [&](const char *key, const char *name, const char *unit,
-                      const char *kind, bool diagnostic = false) {
+                      const char *kind, bool diagnostic = false, const char *fastField = nullptr) {
         auto entity = components[key].to<JsonObject>();
         entity["platform"] = "sensor";
         entity["name"] = name;
@@ -51,17 +59,26 @@ inline bool discoveryPayload(JsonDocument &doc, uint32_t chip, const Device &dev
         entity["unique_id"] = text;
         entity["unit_of_measurement"] = unit;
         entity["state_class"] = "measurement";
-        entity["expire_after"] = expiry;
+        const bool fast = device.fastPm && fastField;
+        entity["expire_after"] = fast ? 10 : expiry;
+        if (device.fastPm) entity["state_topic"] = fast ? pmTopic : stateTopic;
         if (kind) entity["device_class"] = kind;
         if (diagnostic) entity["entity_category"] = "diagnostic";
-        snprintf(text, sizeof(text),
-                 "{{ value_json.sensordatavalues | selectattr('value_type','eq','%s') "
-                 "| map(attribute='value') | first | default('None') }}", key);
+        if (fast) {
+            // Write identical readings as well so InfluxDB receives the full
+            // time series. Only the two high-frequency PM entities opt in.
+            entity["force_update"] = true;
+            snprintf(text, sizeof(text), "{{ value_json.%s | default('None') }}", fastField);
+        } else {
+            snprintf(text, sizeof(text),
+                     "{{ value_json.sensordatavalues | selectattr('value_type','eq','%s') "
+                     "| map(attribute='value') | first | default('None') }}", key);
+        }
         entity["value_template"] = text;
     };
     if (device.sds) {
-        sensor("SDS_P1", "PM10", "μg/m³", "pm10");
-        sensor("SDS_P2", "PM2.5", "μg/m³", "pm25");
+        sensor("SDS_P1", "PM10", "μg/m³", "pm10", false, "pm10");
+        sensor("SDS_P2", "PM2.5", "μg/m³", "pm25", false, "pm25");
     }
     if (device.bme) {
         sensor("BME280_temperature", "BME280 temperature", "°C", "temperature");

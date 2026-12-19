@@ -23,20 +23,38 @@ void service() {
     if (client.connected()) client.loop();
 }
 
-void sendMeasurement(const String &data) {
-    if (!settings.enabled() || !WiFi.isConnected()) return;
-    IPAddress address;
-    if (!isPrivateIPv4(settings.broker) || !address.fromString(settings.broker)) return;
+static bool brokerAddress(IPAddress &address) {
+    if (!settings.enabled() || !WiFi.isConnected() ||
+        !isPrivateIPv4(settings.broker) || !address.fromString(settings.broker)) return false;
     socketClient.setTimeout(500);
-    const Device device{SOFTWARE_VERSION, scheduler.isRegistered(SimpleScheduler::SDS011),
-                        scheduler.isRegistered(SimpleScheduler::HECA),
-                        scheduler.isRegistered(SimpleScheduler::BME280),
-                        static_cast<uint32_t>(cfg::sending_intervall_ms)};
-    const auto result = publisher.publish(client, settings, address, ESP.getChipId(),
-                                          data.c_str(), data.length(), millis(), device);
+    return true;
+}
+
+static Device deviceInfo() {
+    const bool sds = scheduler.isRegistered(SimpleScheduler::SDS011);
+    return {SOFTWARE_VERSION, sds, scheduler.isRegistered(SimpleScheduler::HECA),
+            scheduler.isRegistered(SimpleScheduler::BME280),
+            static_cast<uint32_t>(cfg::sending_intervall_ms), sds && settings.fastPmEnabled()};
+}
+
+static void finishPublish(Result result) {
     // A partial PUBLISH must never be followed by another packet on this stream.
     if (result == Result::PublishFailed || result == Result::ConnectFailed)
         socketClient.abort();
+}
+
+void sendMeasurement(const String &data) {
+    IPAddress address;
+    if (!brokerAddress(address)) return;
+    finishPublish(publisher.publish(client, settings, address, ESP.getChipId(),
+                                   data.c_str(), data.length(), millis(), deviceInfo()));
+}
+
+void sendFastPm(const SDS011::FastPmSample &sample) {
+    IPAddress address;
+    if (!settings.fastPmEnabled() || !brokerAddress(address)) return;
+    finishPublish(publisher.publishFastPm(client, settings, address, ESP.getChipId(),
+                                         sample, millis(), deviceInfo()));
 }
 
 const __FlashStringHelper *configMessage(ConfigError error) {
@@ -76,10 +94,12 @@ const __FlashStringHelper *status() {
         case Result::PublishFailed:
             if (publisher.step == PublishStep::Discovery) return F("Could not send discovery configuration.");
             if (publisher.step == PublishStep::Availability) return F("Could not send availability.");
+            if (publisher.step == PublishStep::FastPm) return F("Could not send fast PM measurement.");
             return F("Could not send measurement.");
         case Result::Waiting: return F("Waiting to retry");
         case Result::Sent: return client.connected() ? F("Connected") : F("Disconnected. Waiting for the next measurement.");
-        default: return F("Waiting for the first measurement");
+        default: return settings.fastPmEnabled() ? F("Waiting for the first fresh measurement")
+                                                 : F("Waiting for the first measurement");
     }
 }
 } // namespace LocalMqtt

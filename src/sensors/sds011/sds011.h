@@ -16,6 +16,9 @@
 #include "SerialSDS.h"
 #include "network.h"
 #include "expander.h"
+#ifdef NAM_LOCAL_ONLY
+#include "fast_pm.h"
+#endif
 namespace SDS011 {
 
     extern const char KEY[] PROGMEM;
@@ -68,6 +71,10 @@ namespace SDS011 {
     void getStatusReport(String &);
 
     void afterSend(bool);
+
+#ifdef NAM_LOCAL_ONLY
+    bool takeFastPmSample(FastPmSample &sample);
+#endif
 
     /*****************************************************************
  * read SDS011 sensor serial and firmware date                   *

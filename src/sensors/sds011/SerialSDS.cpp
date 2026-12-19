@@ -71,10 +71,11 @@ bool SerialSDS::readingAvailable() {
     return _replies[SDS_DATA].received;
 };
 
-bool SerialSDS::fetchReading(int &pm10, int &pm25) {
+bool SerialSDS::fetchReading(int &pm10, int &pm25, unsigned long *receivedAt) {
     if (!readingAvailable()) return false;
     pm25 = _replies[SDS_DATA].data[0] | (_replies[SDS_DATA].data[1] << 8);
     pm10 = _replies[SDS_DATA].data[2] | (_replies[SDS_DATA].data[3] << 8);
+    if (receivedAt) *receivedAt = _replies[SDS_DATA].lastReply;
     _replies[SDS_DATA].received = false;
     return true;
 }

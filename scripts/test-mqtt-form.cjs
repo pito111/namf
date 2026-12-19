@@ -12,7 +12,7 @@ function panel(saved) {
     const form = new EventTarget();
     let focused, tab;
     const elements = {};
-    for (const name of ['enabled', 'host', 'port', 'user', 'password', 'discovery', 'error', 'forget']) {
+    for (const name of ['enabled', 'host', 'port', 'user', 'password', 'discovery', 'fast_pm', 'error', 'forget']) {
         if (!saved && name === 'forget') continue;
         elements[name] = Object.assign(new EventTarget(), {
             form, parentElement: {previousElementSibling: {textContent: name}},
@@ -51,10 +51,12 @@ function panel(saved) {
 
 const fresh = panel(false);
 assert.equal(fresh.discovery.disabled, true);
+assert.equal(fresh.fast_pm.disabled, true);
 assert.equal(fresh.host.disabled, true);
 fresh.submit();
 fresh.toggle();
 assert.equal(fresh.discovery.disabled, false);
+assert.equal(fresh.fast_pm.disabled, false);
 fresh.discovery.checked = true;
 for (fresh.host.value of ['', '8.8.8.8', '10.0.0.300', '10.0.0.01', 'broker.local']) fresh.submit('host');
 fresh.host.value = '172.16.0.2';
@@ -68,15 +70,19 @@ fresh.password.value = 'fixture';
 fresh.submit();
 
 const existing = panel(true);
+existing.fast_pm.checked = true;
 existing.submit();
 existing.toggle();
 assert.equal(existing.discovery.disabled, true);
 assert.equal(existing.discovery.checked, true);
+assert.equal(existing.fast_pm.disabled, true);
+assert.equal(existing.fast_pm.checked, true);
 assert.equal(existing.forget.disabled, false);
 existing.forget.checked = true;
 existing.toggle();
 assert.equal(existing.forget.checked, false);
 assert.equal(existing.forget.disabled, true);
+assert.equal(existing.fast_pm.disabled, false);
 existing.submit();
 existing.host.value = '192.168.1.3';
 existing.submit('password');
