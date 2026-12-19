@@ -1,6 +1,6 @@
 # NAM KIT 0.3.3 · USB backup, flashing and rollback
 
-Use the verified ESP8266 home baseline on the same board you backed up. Choose one procedure.
+Use a verified ESP8266 home firmware package on the same board you backed up. Choose one procedure.
 
 - **[Linux host with standalone esptool 5.7.0](USB-host.md)** works with a copied firmware package. This is the procedure tested on the 16 MiB KIT 0.3.3.
 - **Local PlatformIO worktree with esptool.py 3.0** uses the commands below in Bash or Zsh. The cached tool has different command names. Its full 16 MiB backup has only been simulated.
@@ -15,11 +15,11 @@ All write commands are separate from the backup. Stop at any error. Never use er
 - Close serial monitors. Avoid repeated reset taps on NAMF-47, which has a factory reset sequence. The commands below use the controller's automatic bootloader entry.
 
 Use one terminal session. The first command assumes the worktree layout shown below.
-Skip it if you are already in the root of the local-only worktree. See the
+Skip it if you are already in the root of the intended home firmware worktree. See the
 [cache setup instructions](../Readme.md#cache-setup) if you need to prepare the local tools.
 
 ```sh
-cd namf/feature/local-only
+cd namf/local
 export PLATFORMIO_CORE_DIR="$PWD/.pio/core"
 export PLATFORMIO_SETTING_ENABLE_TELEMETRY=no
 export PLATFORMIO_SETTING_CHECK_PLATFORMIO_INTERVAL=99999
@@ -81,7 +81,7 @@ Require both a successful device comparison and a local checksum file. Keep the 
 
 ## 3. Check the image
 
-Use the same terminal. This step selects the newest clean local package for the checked-out commit. If none exists, stop and run ./scripts/package.sh from the clean baseline worktree before retrying.
+Use the same terminal. This step selects the newest clean local package for the checked-out commit. If none exists, stop and run ./scripts/package.sh from the clean worktree before retrying.
 
 ```sh
 PKG="$(python3 - <<'PYTHON'
@@ -92,7 +92,8 @@ matches = []
 for path in Path("artifacts").glob("*/build-info.json"):
     info = json.loads(path.read_text())
     if (info["commit"] == head and info["dirty"] is False and
-            info["environment"] == "nam_home" and info["firmware"] == "NAMF-48rc4-home"):
+            info["environment"] == "nam_home" and
+            info["firmware"].startswith("NAMF-") and info["firmware"].endswith("-home")):
         matches.append((info["built_utc"], path.parent.resolve()))
 if not matches:
     raise SystemExit("STOP. No matching clean package.")
@@ -105,7 +106,7 @@ od -An -tx1 -N4 "$PKG/firmware.bin" &&
 od -An -tx1 -N4 "$BACKUP/flash.bin"
 ```
 
-Confirm nam_home, NAMF-48rc4-home, the expected commit, and a clean source tree in the package metadata. The new image starts with e9 02 02 40. Its DIO, 40 MHz and 4 MB settings are intentional even on larger chips. The SPIFFS partition begins at offset 0x200000. If the old image header differs or you suspect a different filesystem layout, stop for review. A matching header alone cannot prove the filesystem layout.
+Confirm nam_home, the intended firmware version, the expected commit, and a clean source tree in the package metadata. The new image starts with e9 02 02 40. Its DIO, 40 MHz and 4 MB settings are intentional even on larger chips. The SPIFFS partition begins at offset 0x200000. If the old image header differs or you suspect a different filesystem layout, stop for review. A matching header alone cannot prove the filesystem layout.
 
 ## 4. Optional write
 
@@ -125,11 +126,12 @@ Wait for verification to succeed. If USB power is unsuitable for normal use, dis
 
 ## 5. Acceptance checklist
 
-1. Confirm NAMF-48rc4-home and Local only on /status. Check the configured Wi-Fi and measurement interval. Network time sync is disabled until you set a private NTP server.
+1. Confirm the packaged firmware version and Local only on /status. Check the configured Wi-Fi and measurement interval. Network time sync is disabled until you set a private NTP server.
 2. Check SDS011, HECA and BME280 registration. Compare the heater thresholds and SDS timing with your notes before changing settings.
-3. Allow at least three complete cycles. Check /data.json for an increasing measurements counter, fresh readings and sensible values. Confirm /metrics and the existing Home Assistant integration still work. MQTT is outside this baseline.
-4. Check network logs for public DNS, time-server, update, reporting and API traffic. Check that the InfluxDB 401 is gone. Monitor heap, resets and checksum errors over 24 hours. Avoid deliberately forcing heater operation.
-5. After a successful first run, verify settings persist across one normal power cycle. Saving the home configuration writes the disabled external flags to storage.
+3. Allow at least three complete cycles. Check /status for an increasing measurements counter and /data.json for fresh readings and sensible values. Confirm /metrics includes the final sensor value (normally Wi-Fi signal) and the existing Home Assistant integration still works.
+4. If MQTT is enabled, verify that the broker configuration and discovery preference survived the upgrade, and check for fresh measurements in Home Assistant. Pause and resume MQTT publishing to check that saved settings are preserved.
+5. Check network logs for public DNS, time-server, update, reporting and API traffic. Monitor heap, resets and checksum errors during normal operation. Avoid deliberately forcing heater operation.
+6. After a successful first run, verify settings persist across one normal power cycle. Saving the home configuration writes the disabled external flags to storage.
 
 ## 6. Roll back only if needed
 
@@ -141,6 +143,6 @@ nam_tool --after no_reset write_flash --flash_mode keep --flash_freq keep --flas
 nam_tool --after hard_reset verify_flash 0x0 "$BACKUP/flash.bin"
 ```
 
-Confirm NAMF-47 and the original settings have returned. Its old API and update settings may be active again.
+Confirm the backed-up firmware version and settings have returned. If restoring the original NAMF-47 dump, its old API and update settings may be active again.
 
 See [Espressif flash operations](https://docs.espressif.com/projects/esptool/en/latest/esp8266/esptool/basic-commands.html) and [ESP8266 filesystem layouts](https://arduino-esp8266.readthedocs.io/en/3.1.2/filesystem.html). The modern esptool docs use hyphenated commands. This guide uses the underscore spelling supported by the cached v3.0.
