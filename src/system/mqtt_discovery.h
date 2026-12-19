@@ -13,7 +13,12 @@ struct Device {
     bool sds;
     bool heca;
     bool bme;
+    uint32_t intervalMs = 60000;
 };
+
+inline void availabilityTopic(char (&topic)[32], uint32_t chip) {
+    snprintf(topic, sizeof(topic), "nam/%lu/availability", static_cast<unsigned long>(chip));
+}
 
 inline bool discoveryPayload(JsonDocument &doc, uint32_t chip, const Device &device) {
     const auto id = static_cast<unsigned long>(chip);
@@ -29,6 +34,12 @@ inline bool discoveryPayload(JsonDocument &doc, uint32_t chip, const Device &dev
     doc["origin"]["name"] = "NAMF";
     snprintf(text, sizeof(text), "nam/%lu/state", id);
     doc["state_topic"] = text;
+    char availability[32];
+    availabilityTopic(availability, chip);
+    doc["availability_topic"] = availability;
+    // The will covers a lost connection. Expiry also covers stalled measurements.
+    const uint32_t seconds = device.intervalMs / 1000 + (device.intervalMs % 1000 != 0);
+    const uint32_t expiry = seconds < 30 ? 90 : seconds * 3;
     auto components = doc["components"].to<JsonObject>();
 
     auto sensor = [&](const char *key, const char *name, const char *unit,
@@ -40,6 +51,7 @@ inline bool discoveryPayload(JsonDocument &doc, uint32_t chip, const Device &dev
         entity["unique_id"] = text;
         entity["unit_of_measurement"] = unit;
         entity["state_class"] = "measurement";
+        entity["expire_after"] = expiry;
         if (kind) entity["device_class"] = kind;
         if (diagnostic) entity["entity_category"] = "diagnostic";
         snprintf(text, sizeof(text),

@@ -97,9 +97,9 @@ PLATFORMIO_CORE_DIR="$PWD/.pio/core" PLATFORMIO_SETTING_ENABLE_TELEMETRY=no \
    IPv4 address of the Mosquitto host and its TCP port (default 1883).
 2. Enter a dedicated broker username and password. Both may be empty for an
    anonymous broker. Use an account with publish access only to this device's
-   state topic and, if enabled, its discovery topic. HTTP configuration and
-   MQTT transport are unencrypted. The
-   password is stored in the device flash and omitted from web exports.
+   state and availability topics plus its discovery topic when enabled.
+   HTTP configuration and MQTT transport are unencrypted. The password
+   is stored in the device flash and omitted from web exports.
 3. Save and restart. Wait one measurement interval. Check **MQTT** on
    `/status` for the connection state and actual topic. To stop publishing
    and clear credentials, erase the broker address and save again.
@@ -119,12 +119,40 @@ For example, the following is a shortened payload.
 ```
 
 Use Home Assistant's MQTT topic listener to check `nam/+/state` across two
-cycles. During an outage, failed samples
-are dropped. The device retries on a subsequent fresh measurement at least
+cycles. During an outage, failed samples are dropped.
+The device retries on a subsequent fresh measurement at least
 30 seconds after failure. The synchronous connection attempt can briefly
 delay the loop (500 ms TCP timeout, one second MQTT socket timeout). Verify
 sensor timing, heap and recovery from broker downtime on hardware.
 
+
+#### Availability and troubleshooting
+
+Replace `<id>` with the decimal ID shown on the status page. The broker must
+allow the device to publish to the following topics, including a Last Will on
+the availability topic. No subscriptions are needed by the sensor.
+
+| Topic | Retained | Content |
+| --- | --- | --- |
+| `nam/<id>/state` | No | Current measurement JSON |
+| `nam/<id>/availability` | Yes | `online` after the first fresh state on each connection, `offline` via broker Last Will on an unexpected disconnect |
+| `homeassistant/device/nam_<id>/config` | Yes | Device discovery configuration, only when enabled |
+
+The broker can take time to detect a lost connection. With discovery enabled,
+Home Assistant also marks readings unavailable after three missed intervals
+(minimum 90 seconds). At the default 60-second interval this is 180 seconds.
+This also covers a stalled measurement loop while the broker stays connected.
+
+The MQTT section on `/status` shows connection and publish failures, successful
+connections, states sent, time since the last send and discovery mode. Counters
+start over at boot. States sent counts complete local writes. QoS 0 has no
+delivery acknowledgement. Confirm receipt with a separate subscriber.
+
+For a hardware check, compare two consecutive messages with `/data.json`.
+Interrupt only this device's broker connection and check that HTTP readings
+continue. On recovery, expect a fresh state and a retained `online` message
+on the next eligible measurement. If the device is retired, clear the
+retained availability topic on the old broker after disconnecting it.
 
 #### Optional Home Assistant discovery
 

@@ -1269,7 +1269,15 @@ void webserver_status_page(void) {
     page_content.concat(table_row_from_value(F("NAM"), F("Network profile"), F("Local only"), ""));
     page_content.concat(table_row_from_value(F("MQTT"), F("Status"), LocalMqtt::status(), ""));
     if (LocalMqtt::settings.enabled()) {
+        const auto &stats = LocalMqtt::statistics();
         page_content.concat(table_row_from_value(F("MQTT"), F("Topic"), String(F("nam/")) + esp_chipid() + F("/state"), ""));
+        page_content.concat(table_row_from_value(F("MQTT"), F("Discovery"), LocalMqtt::settings.discovery ? F("Enabled") : F("Disabled"), ""));
+        page_content.concat(table_row_from_value(F("MQTT"), F("Connections"), String(stats.connections), ""));
+        page_content.concat(table_row_from_value(F("MQTT"), F("Connection failures"), String(stats.connectFailures), ""));
+        page_content.concat(table_row_from_value(F("MQTT"), F("States sent"), String(stats.statesSent), ""));
+        page_content.concat(table_row_from_value(F("MQTT"), F("Publish failures"), String(stats.publishFailures), ""));
+        if (stats.statesSent)
+            page_content.concat(table_row_from_value(F("MQTT"), F("Last state sent"), millisToTime(msSince(stats.lastSentMs)), "ago"));
     }
 #endif
 #ifdef NAM_LORAWAN

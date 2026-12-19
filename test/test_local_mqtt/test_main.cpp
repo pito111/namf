@@ -66,16 +66,29 @@ struct MockClient {
     bool online = false, accept = true, partial = false, retain = true;
     unsigned attempts = 0, timeout = 0, length = 0, port = 0;
     std::string topic, id, body, username, configTopic, configBody;
-    unsigned configCount = 0;
+    unsigned configCount = 0, onlineCount = 0;
+    std::string willTopic, willPayload, onlineTopic;
+    bool retainedWill = false, acceptOnline = true;
     bool connected() { return online; }
     void setServer(int, unsigned value) { port = value; }
     void setSocketTimeout(unsigned value) { timeout = value; }
-    bool connect(const char *name, const char *user, const char *) {
+    bool connect(const char *name, const char *user, const char *, const char *topic,
+                 unsigned qos, bool retained, const char *payload) {
+        willTopic = topic;
+        willPayload = payload;
+        retainedWill = retained && qos == 0;
         ++attempts;
         id = name;
         username = user ? user : "";
         online = accept;
         return online;
+    }
+    bool publish(const char *name, const char *payload, bool retained) {
+        if (!retained || strcmp(payload, "online") || topic.find("/state") == std::string::npos)
+            return false;
+        ++onlineCount;
+        onlineTopic = name;
+        return acceptOnline;
     }
     bool beginPublish(const char *name, unsigned size, bool retained) {
         body.clear();
@@ -112,6 +125,11 @@ void test_stream_full_measurements_and_reuse_connection() {
     TEST_ASSERT_TRUE(send() == Result::Sent);
     TEST_ASSERT_EQUAL(1, client.attempts);
     TEST_ASSERT_EQUAL(1, client.timeout);
+    TEST_ASSERT_EQUAL(1, client.onlineCount);
+    TEST_ASSERT_EQUAL_STRING("nam/1234567/availability", client.willTopic.c_str());
+    TEST_ASSERT_EQUAL_STRING("offline", client.willPayload.c_str());
+    TEST_ASSERT_TRUE(client.retainedWill);
+    TEST_ASSERT_EQUAL_STRING(client.willTopic.c_str(), client.onlineTopic.c_str());
     TEST_ASSERT_EQUAL(1883, client.port);
     TEST_ASSERT_EQUAL_STRING("nam-1234567", client.id.c_str());
     TEST_ASSERT_EQUAL_STRING("user", client.username.c_str());
@@ -122,6 +140,8 @@ void test_stream_full_measurements_and_reuse_connection() {
     TEST_ASSERT_EQUAL(0, client.configCount);
     client.partial = true;
     TEST_ASSERT_TRUE(send() == Result::PublishFailed);
+    TEST_ASSERT_EQUAL(2, publisher.stats.statesSent);
+    TEST_ASSERT_EQUAL(1, publisher.stats.publishFailures);
 }
 
 void test_broker_failure_and_retry_across_millis_wrap() {
@@ -137,6 +157,10 @@ void test_broker_failure_and_retry_across_millis_wrap() {
     TEST_ASSERT_TRUE(publisher.publish(client, config, 1, 42, "new", 3, 29000) == Result::Sent);
     TEST_ASSERT_EQUAL(2, client.attempts);
     TEST_ASSERT_EQUAL_STRING("new", client.body.c_str());
+    TEST_ASSERT_EQUAL(1, publisher.stats.connections);
+    TEST_ASSERT_EQUAL(1, publisher.stats.connectFailures);
+    TEST_ASSERT_EQUAL(1, publisher.stats.statesSent);
+    TEST_ASSERT_EQUAL(29000, publisher.stats.lastSentMs);
 }
 
 void test_discovery_on_connection_and_reconnect() {
@@ -158,11 +182,13 @@ void test_discovery_on_connection_and_reconnect() {
     TEST_ASSERT_EQUAL_STRING("nam_1234567", doc["device"]["identifiers"].as<const char *>());
     TEST_ASSERT_EQUAL_STRING("test-fw", doc["device"]["sw_version"].as<const char *>());
     TEST_ASSERT_EQUAL_STRING("nam/1234567/state", doc["state_topic"].as<const char *>());
+    TEST_ASSERT_EQUAL_STRING("nam/1234567/availability", doc["availability_topic"].as<const char *>());
     auto components = doc["components"].as<JsonObjectConst>();
     TEST_ASSERT_EQUAL(11, components.size());
     TEST_ASSERT_EQUAL_STRING("pm25", components["SDS_P2"]["device_class"].as<const char *>());
     TEST_ASSERT_EQUAL_STRING("Pa", components["BME280_pressure"]["unit_of_measurement"].as<const char *>());
     for (JsonPairConst field : components) {
+        TEST_ASSERT_EQUAL(180, field.value()["expire_after"].as<int>());
         const auto id = std::string("nam_1234567_") + field.key().c_str();
         TEST_ASSERT_EQUAL_STRING(id.c_str(), field.value()["unique_id"].as<const char *>());
         TEST_ASSERT_NOT_NULL(strstr(field.value()["value_template"].as<const char *>(), field.key().c_str()));
@@ -170,6 +196,7 @@ void test_discovery_on_connection_and_reconnect() {
     client.online = false;
     TEST_ASSERT_TRUE(send() == Result::Sent);
     TEST_ASSERT_EQUAL(2, client.configCount);
+    TEST_ASSERT_EQUAL(2, client.onlineCount);
 }
 
 void test_discovery_for_registered_sensors_only() {
@@ -193,6 +220,41 @@ void test_partial_discovery_stops_before_state() {
     TEST_ASSERT_EQUAL_STRING("homeassistant/device/nam_42/config", client.topic.c_str());
 }
 
+void test_failed_first_state_never_marks_online() {
+    MockClient client;
+    Publisher publisher;
+    Settings config;
+    TEST_ASSERT_TRUE(config.update("192.168.1.3", "1883", "", ""));
+    client.partial = true;
+    TEST_ASSERT_TRUE(publisher.publish(client, config, 1, 42, "{}", 2, 0) == Result::PublishFailed);
+    TEST_ASSERT_EQUAL(0, client.onlineCount);
+    TEST_ASSERT_EQUAL(0, publisher.stats.statesSent);
+}
+
+void test_failed_online_is_retried_on_reconnect() {
+    MockClient client;
+    Publisher publisher;
+    Settings config;
+    TEST_ASSERT_TRUE(config.update("192.168.1.3", "1883", "", ""));
+    client.acceptOnline = false;
+    TEST_ASSERT_TRUE(publisher.publish(client, config, 1, 42, "{}", 2, 0) == Result::PublishFailed);
+    TEST_ASSERT_EQUAL(1, publisher.stats.publishFailures);
+    client.online = false;
+    client.acceptOnline = true;
+    TEST_ASSERT_TRUE(publisher.publish(client, config, 1, 42, "{}", 2, 60000) == Result::Sent);
+    TEST_ASSERT_EQUAL(2, client.onlineCount);
+    TEST_ASSERT_EQUAL(2, publisher.stats.connections);
+}
+
+void test_expiry_tracks_interval() {
+    JsonDocument doc;
+    TEST_ASSERT_TRUE(discoveryPayload(doc, 42, {"v1", false, false, false, 120001}));
+    TEST_ASSERT_EQUAL(363, doc["components"]["signal"]["expire_after"].as<int>());
+    doc.clear();
+    TEST_ASSERT_TRUE(discoveryPayload(doc, 42, {"v1", false, false, false, 5000}));
+    TEST_ASSERT_EQUAL(90, doc["components"]["signal"]["expire_after"].as<int>());
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_migration_and_local_broker_validation);
@@ -203,5 +265,8 @@ int main() {
     RUN_TEST(test_discovery_on_connection_and_reconnect);
     RUN_TEST(test_discovery_for_registered_sensors_only);
     RUN_TEST(test_partial_discovery_stops_before_state);
+    RUN_TEST(test_failed_first_state_never_marks_online);
+    RUN_TEST(test_failed_online_is_retried_on_reconnect);
+    RUN_TEST(test_expiry_tracks_interval);
     return UNITY_END();
 }

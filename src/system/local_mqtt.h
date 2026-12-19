@@ -76,11 +76,29 @@ struct Settings {
 
 enum class Result { Disabled, NoWifi, Waiting, ConnectFailed, PublishFailed, Sent };
 
+struct Stats {
+    uint32_t connections = 0;
+    uint32_t connectFailures = 0;
+    uint32_t statesSent = 0;
+    uint32_t publishFailures = 0;
+    uint32_t lastSentMs = 0;
+};
+
 // Only try connecting when a new measurement is ready. Never queue stale samples.
 class Publisher {
     bool failed = false;
     uint32_t failedAt = 0;
+
+    Result failure(Result why, uint32_t now) {
+        if (why == Result::ConnectFailed) ++stats.connectFailures;
+        else ++stats.publishFailures;
+        failed = true;
+        failedAt = now;
+        return last = why;
+    }
+
 public:
+    Stats stats;
     Result last = Result::Disabled;
 
     template<class Client, class Address>
@@ -89,22 +107,22 @@ public:
                    const Device &device = {}) {
         if (!settings.enabled()) return last = Result::Disabled;
         if (failed && uint32_t(now - failedAt) < 30000) return last = Result::Waiting;
-        if (!client.connected()) {
+        const bool connecting = !client.connected();
+        char availability[32];
+        if (connecting) {
+            availabilityTopic(availability, chip);
             char id[16];
             snprintf(id, sizeof(id), "nam-%lu", static_cast<unsigned long>(chip));
             client.setServer(ip, settings.port);
             client.setSocketTimeout(1);
             if (!client.connect(id, settings.user[0] ? settings.user : nullptr,
-                                settings.user[0] ? settings.password : nullptr)) {
-                failed = true;
-                failedAt = now;
-                return last = Result::ConnectFailed;
+                                settings.user[0] ? settings.password : nullptr,
+                                availability, 0, true, "offline")) {
+                return failure(Result::ConnectFailed, now);
             }
-            if (settings.discovery && !announce(client, chip, device)) {
-                failed = true;
-                failedAt = now;
-                return last = Result::PublishFailed;
-            }
+            ++stats.connections;
+            if (settings.discovery && !announce(client, chip, device))
+                return failure(Result::PublishFailed, now);
         }
         // Stream the existing measurement buffer. The PubSubClient packet buffer
         // only needs to hold CONNECT and the PUBLISH header, not another JSON copy.
@@ -114,10 +132,13 @@ public:
             !client.beginPublish(topic, length, false) ||
             client.write(reinterpret_cast<const uint8_t *>(json), length) != length ||
             !client.endPublish()) {
-            failed = true;
-            failedAt = now;
-            return last = Result::PublishFailed;
+            return failure(Result::PublishFailed, now);
         }
+        ++stats.statesSent;
+        stats.lastSentMs = now;
+        // Never announce online before a fresh state has been written.
+        if (connecting && !client.publish(availability, "online", true))
+            return failure(Result::PublishFailed, now);
         failed = false;
         return last = Result::Sent;
     }
@@ -125,6 +146,7 @@ public:
 
 #ifdef NAM_LOCAL_ONLY
 extern Settings settings;
+const Stats &statistics();
 void service();
 void sendMeasurement(const String &data);
 const __FlashStringHelper *status();

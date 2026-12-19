@@ -11,6 +11,8 @@ static Publisher publisher;
 static WiFiClient socketClient;
 static PubSubClient client(socketClient);
 
+const Stats &statistics() { return publisher.stats; }
+
 void service() {
     if (!settings.enabled()) return;
     if (!WiFi.isConnected()) {
@@ -28,7 +30,8 @@ void sendMeasurement(const String &data) {
     socketClient.setTimeout(500);
     const Device device{SOFTWARE_VERSION, scheduler.isRegistered(SimpleScheduler::SDS011),
                         scheduler.isRegistered(SimpleScheduler::HECA),
-                        scheduler.isRegistered(SimpleScheduler::BME280)};
+                        scheduler.isRegistered(SimpleScheduler::BME280),
+                        static_cast<uint32_t>(cfg::sending_intervall_ms)};
     const auto result = publisher.publish(client, settings, address, ESP.getChipId(),
                                           data.c_str(), data.length(), millis(), device);
     // A partial PUBLISH must never be followed by another packet on this stream.
@@ -39,7 +42,7 @@ void sendMeasurement(const String &data) {
 const __FlashStringHelper *status() {
     if (!settings.enabled()) return F("Disabled");
     switch (publisher.last) {
-        case Result::NoWifi: return F("Wi-Fi offline");
+        case Result::NoWifi: return WiFi.isConnected() ? F("Waiting for measurement") : F("Wi-Fi offline");
         case Result::ConnectFailed: return F("Connection failed");
         case Result::PublishFailed: return F("Publish failed");
         case Result::Waiting: return F("Waiting to retry");
