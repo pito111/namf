@@ -647,7 +647,7 @@ int readAndParseConfigFile(File configFile) {
     if (!configFile || !ConfigInput::read(doc, configFile, false)) return -1;
     configFile.close();
 #ifdef NAM_LOCAL_ONLY
-    LocalMqtt::settings.load(doc["mqtt"].as<JsonObjectConst>());
+    LocalMqtt::settings.load(doc.as<JsonObjectConst>());
 #endif
     applyConfig(doc);
     return 0;

@@ -59,7 +59,7 @@ The build produces `builds/ESP8266/latest_home.bin` and `latest_home.elf`. It us
 the checked-in English translations and leaves the other language files alone.
 The standard default environments are unchanged.
 
-The device identifies itself as `NAMF-48rc4-mqtt-home`. It keeps local HTTP, mDNS,
+The device identifies itself as `NAMF-48rc4-mqtt2-home`. It keeps local HTTP, mDNS,
 serial output and sensor control. It disables all HTTP uploads, including
 InfluxDB and the custom API, along with Nettigo diagnostics and automatic
 firmware updates. Imported settings cannot turn these back on. Saving the
@@ -82,8 +82,9 @@ missing passwords to an erased device.
 #### Local MQTT publishing
 
 MQTT starts disabled, including after migration from NAMF-47 or the home
-baseline. Existing HTTP endpoints and the native Home Assistant integration
-remain available. Only the `nam_home` environment includes PubSubClient 2.8.0.
+baseline. Upgrading from `6267d95` preserves an active broker, credentials and
+discovery setting. Existing HTTP endpoints and the native Home Assistant
+integration remain available. Only the `nam_home` environment includes PubSubClient 2.8.0.
 If you are provisioning a cache from the baseline, install this dependency once
 in the MQTT worktree before running the offline scripts.
 
@@ -93,20 +94,37 @@ PLATFORMIO_CORE_DIR="$PWD/.pio/core" PLATFORMIO_SETTING_ENABLE_TELEMETRY=no \
 ./scripts/verify.sh
 ```
 
-1. On a trusted LAN open **Configuration → API → Local MQTT**. Enter the private
-   IPv4 address of the Mosquitto host and its TCP port (default 1883).
+To exercise the configuration script in a compiled image, optionally run
+`node scripts/test-mqtt-form.cjs` after verification. This uses a simulated
+form and the built-in Node.js modules.
+
+1. On a trusted LAN open **Configuration → API → Local MQTT**. Select
+   **Enable MQTT publishing**. Enter the private IPv4 address of the
+   Mosquitto host and its TCP port (default 1883).
 2. Enter a dedicated broker username and password. Both may be empty for an
    anonymous broker. Use an account with publish access only to this device's
    state and availability topics plus its discovery topic when enabled.
    HTTP configuration and MQTT transport are unencrypted. The password
    is stored in the device flash and omitted from web exports.
-3. Save and restart. Wait one measurement interval. Check **MQTT** on
-   `/status` for the connection state and actual topic. To stop publishing
-   and clear credentials, erase the broker address and save again.
+3. Optionally select **Home Assistant MQTT discovery**. Save and restart.
+   Wait one measurement interval. Reload the API tab for the current connection
+   status, or follow **View diagnostics** to `/status` for topics and counters.
 
 A blank password keeps the saved one only when the address, port and username
-are unchanged. Re-enter it after changing any of those fields. JSON imports
-leave MQTT settings untouched. Protect the configuration interface and backups.
+are unchanged. Re-enter it after changing any of those fields. Usernames are
+limited to 48 bytes and passwords to 96 bytes. JSON imports leave MQTT settings
+untouched. Protect the configuration interface and backups.
+
+To pause publishing, uncheck **Enable MQTT publishing** and save. Broker fields
+and discovery are disabled while paused. The device keeps the last saved
+settings for resuming, including the discovery preference. To remove the
+credentials, also check **Forget saved broker and credentials on save**.
+This clears the stored MQTT settings on the device. Previously retained broker
+messages require separate cleanup as described below.
+
+Paused settings use a separate `mqtt_paused` section in flash so the previous
+firmware will leave MQTT off if you roll back. Saving configuration in that
+older firmware will discard the paused section.
 
 The client ID is `nam-<decimal chip ID>`. Each completed measurement publishes
 one non-retained QoS 0 message to `nam/<decimal chip ID>/state`. The JSON contains
@@ -115,7 +133,7 @@ Wi-Fi signal. HTTP-only age, uptime and measurement counters are omitted.
 For example, the following is a shortened payload.
 
 ```json
-{"software_version":"NAMF-48rc4-mqtt-home","sensordatavalues":[{"value_type":"SDS_P2","value":"1.10"},{"value_type":"signal","value":"-46"}]}
+{"software_version":"NAMF-48rc4-mqtt2-home","sensordatavalues":[{"value_type":"SDS_P2","value":"1.10"},{"value_type":"signal","value":"-46"}]}
 ```
 
 Use Home Assistant's MQTT topic listener to check `nam/+/state` across two
@@ -142,6 +160,11 @@ The broker can take time to detect a lost connection. With discovery enabled,
 Home Assistant also marks readings unavailable after three missed intervals
 (minimum 90 seconds). At the default 60-second interval this is 180 seconds.
 This also covers a stalled measurement loop while the broker stays connected.
+
+The status message distinguishes a missing Wi-Fi link, an unreachable broker,
+timeouts and broker rejections. If access is denied, check the device account
+and topic permissions in the broker log. Publish errors identify which message
+failed (discovery, measurement or availability).
 
 The MQTT section on `/status` shows connection and publish failures, successful
 connections, states sent, time since the last send and discovery mode. Counters

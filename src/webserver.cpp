@@ -525,18 +525,20 @@ void webserver_config(){
             return;
         }
     }
-    if (server.method() == HTTP_POST && server.hasArg(F("mqtt_host"))) {
-        if (!LocalMqtt::settings.update(server.arg(F("mqtt_host")).c_str(),
-                                        server.arg(F("mqtt_port")).c_str(),
-                                        server.arg(F("mqtt_user")).c_str(),
-                                        server.arg(F("mqtt_password")).c_str())) {
-            server.send(400, FPSTR(TXT_CONTENT_TYPE_TEXT_PLAIN),
-                        F("Check MQTT private IPv4, port (1-65535) and credentials. "
-                          "Re-enter the password when changing broker, port or user."));
+    if (server.method() == HTTP_POST && server.hasArg(F("mqtt_form"))) {
+        const auto error = LocalMqtt::settings.apply({
+            server.arg(F("mqtt_host")).c_str(), server.arg(F("mqtt_port")).c_str(),
+            server.arg(F("mqtt_user")).c_str(), server.arg(F("mqtt_password")).c_str(),
+            server.arg(F("mqtt_enabled")) == "1", server.arg(F("mqtt_discovery")) == "1",
+            server.arg(F("mqtt_forget")) == "1"
+        });
+        if (error != LocalMqtt::ConfigError::None) {
+            server.send(400, FPSTR(TXT_CONTENT_TYPE_TEXT_PLAIN), LocalMqtt::configMessage(error));
             return;
         }
-        LocalMqtt::settings.discovery = LocalMqtt::settings.enabled() &&
-                                        server.arg(F("mqtt_discovery")) == "1";
+    } else if (server.method() == HTTP_POST && server.hasArg(F("mqtt_host"))) {
+        server.send(400, FPSTR(TXT_CONTENT_TYPE_TEXT_PLAIN), F("Reload the configuration page before saving MQTT settings."));
+        return;
     }
 #endif
 
@@ -696,15 +698,28 @@ void webserver_config(){
         page_content.concat(formInputGrid(F("local_ntp"), F("Local NTP server (private IPv4, blank to disable)"), local_ntp, 15));
         const auto &mqtt = LocalMqtt::settings;
         formSectionHeader(page_content, F("Local MQTT"));
-        page_content.concat(F("<div class='row'>Unencrypted MQTT for a trusted LAN. "
-                              "Clear the broker to disable publishing and remove credentials.</div>"));
-        page_content.concat(formInputGrid(F("mqtt_host"), F("Broker (private IPv4)"), mqtt.broker, 15));
+        page_content.concat(F("<input type='hidden' name='mqtt_form' value='1'>"
+                              "<div class='row'>Current status &middot; <strong>"));
+        page_content.concat(LocalMqtt::status());
+        page_content.concat(F("</strong> &middot; <a href='/status'>View diagnostics</a></div>"));
+        page_content.concat(formCheckboxGrid("mqtt_enabled", F("Enable MQTT publishing"), mqtt.enabled()));
+        page_content.concat(F("<div class='row'>Use a trusted LAN. MQTT traffic is unencrypted. "
+                              "Turning MQTT off keeps your saved settings.</div>"));
+        if (mqtt.configured()) {
+            page_content.concat(formCheckboxGrid("mqtt_forget", F("Forget saved broker and credentials on save"), false));
+        }
+        page_content.concat(formInputGrid(F("mqtt_host"), F("Broker IPv4 address"), mqtt.broker, 15));
         page_content.concat(formInputGrid(F("mqtt_port"), F("Port"), String(mqtt.port), 5));
         String mqttUser(mqtt.user);
         mqttUser.replace("&", "&amp;");
-        page_content.concat(formInputGrid(F("mqtt_user"), F("Username (blank for anonymous)"), mqttUser, 48));
-        page_content.concat(formHTMLPasswordGrid(F("mqtt_password"), F("Password (blank keeps existing)"), "", 96));
+        page_content.concat(formInputGrid(F("mqtt_user"), F("Username"), mqttUser, 48));
+        page_content.concat(formHTMLPasswordGrid(F("mqtt_password"), F("Password"), "", 96));
+        page_content.concat(F("<div class='row'>"));
+        page_content.concat(*mqtt.password ? F("Leave the password blank to reuse it for the same broker, port and user.")
+                                          : F("Enter both credentials unless your broker allows anonymous access."));
+        page_content.concat(F("</div>"));
         page_content.concat(formCheckboxGrid("mqtt_discovery", F("Home Assistant MQTT discovery"), mqtt.discovery));
+        page_content.concat(F("<div id='mqtt_error' class='row' role='alert' style='color:#a00'></div>"));
 #endif
         page_content.concat(formCheckboxGrid("send2csv", tmpl(FPSTR(INTL_SEND_TO), F("CSV")), send2csv));
 #ifndef NAM_LOCAL_ONLY

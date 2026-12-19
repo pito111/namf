@@ -39,15 +39,47 @@ void sendMeasurement(const String &data) {
         socketClient.abort();
 }
 
+const __FlashStringHelper *configMessage(ConfigError error) {
+    switch (error) {
+        case ConfigError::MissingBroker: return F("Enter the broker's private IPv4 address or turn off MQTT.");
+        case ConfigError::InvalidBroker: return F("Enter a private IPv4 address such as 192.168.1.10 without a URL or port.");
+        case ConfigError::InvalidPort: return F("Enter an MQTT port from 1 to 65535.");
+        case ConfigError::UserLength: return F("Use at most 48 bytes for the MQTT username.");
+        case ConfigError::PasswordLength: return F("Use at most 96 bytes for the MQTT password.");
+        case ConfigError::MissingUser: return F("Enter the MQTT username for this password.");
+        case ConfigError::MissingPassword: return F("Enter the MQTT password for this broker, port and username.");
+        case ConfigError::ForgetWhileEnabled: return F("Turn off MQTT before removing the saved broker.");
+        case ConfigError::DiscoveryWhileDisabled: return F("Enable MQTT before turning on Home Assistant discovery.");
+        default: return F("Check the MQTT settings.");
+    }
+}
+
+static const __FlashStringHelper *connectionError(int code) {
+    switch (code) {
+        case MQTT_CONNECTION_TIMEOUT: return F("Broker timed out. Check the address and port.");
+        case MQTT_CONNECTION_LOST: return F("Broker connection lost. Waiting to reconnect.");
+        case MQTT_CONNECT_FAILED: return F("Cannot reach broker. Check the address, port and LAN access.");
+        case MQTT_CONNECT_BAD_PROTOCOL: return F("Broker rejected MQTT 3.1.1.");
+        case MQTT_CONNECT_BAD_CLIENT_ID: return F("Broker rejected the device's client ID.");
+        case MQTT_CONNECT_UNAVAILABLE: return F("Broker unavailable. Check the MQTT service.");
+        case MQTT_CONNECT_BAD_CREDENTIALS: return F("Broker rejected the username or password.");
+        case MQTT_CONNECT_UNAUTHORIZED: return F("Access denied. Check credentials and topic permissions.");
+        default: return F("Connection failed. Check the broker log.");
+    }
+}
+
 const __FlashStringHelper *status() {
-    if (!settings.enabled()) return F("Disabled");
+    if (!settings.enabled()) return settings.configured() ? F("Paused") : F("Disabled");
+    if (!WiFi.isConnected()) return F("Wi-Fi offline");
     switch (publisher.last) {
-        case Result::NoWifi: return WiFi.isConnected() ? F("Waiting for measurement") : F("Wi-Fi offline");
-        case Result::ConnectFailed: return F("Connection failed");
-        case Result::PublishFailed: return F("Publish failed");
+        case Result::ConnectFailed: return connectionError(publisher.connectCode);
+        case Result::PublishFailed:
+            if (publisher.step == PublishStep::Discovery) return F("Could not send discovery configuration.");
+            if (publisher.step == PublishStep::Availability) return F("Could not send availability.");
+            return F("Could not send measurement.");
         case Result::Waiting: return F("Waiting to retry");
-        case Result::Sent: return client.connected() ? F("Connected") : F("Disconnected");
-        default: return F("Waiting for measurement");
+        case Result::Sent: return client.connected() ? F("Connected") : F("Disconnected. Waiting for the next measurement.");
+        default: return F("Waiting for the first measurement");
     }
 }
 } // namespace LocalMqtt

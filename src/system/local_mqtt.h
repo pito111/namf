@@ -9,46 +9,73 @@
 
 namespace LocalMqtt {
 
+enum class ConfigError { None, MissingBroker, InvalidBroker, InvalidPort, UserLength,
+                         PasswordLength, MissingUser, MissingPassword, ForgetWhileEnabled,
+                         DiscoveryWhileDisabled };
+
+struct Form {
+    const char *host;
+    const char *port;
+    const char *user;
+    const char *password;
+    bool enabled;
+    bool discovery;
+    bool forget;
+};
+
 struct Settings {
     char broker[16] = {};
     uint16_t port = 1883;
+    bool active = false;
     bool discovery = false;
     char user[49] = {};
     char password[97] = {};
 
-    bool enabled() const { return broker[0] != '\0'; }
+    bool configured() const { return broker[0] != '\0'; }
+    bool enabled() const { return active && configured(); }
 
-    // Only keep an existing secret for the same broker, port and account.
-    bool update(const char *host, const char *portText, const char *username, const char *secret) {
-        if (!*host) {
-            *this = Settings{};
-            return true;
+    // Disabled controls are absent from a browser POST. Ignore their values
+    // while paused and keep the saved destination and discovery preference.
+    ConfigError apply(const Form &form) {
+        if (!form.enabled) {
+            if (form.discovery) return ConfigError::DiscoveryWhileDisabled;
+            if (form.forget) *this = Settings{};
+            active = false;
+            return ConfigError::None;
         }
-        if (!isPrivateIPv4(host) || strlen(portText) > 5 ||
-            strlen(username) >= sizeof(user) || strlen(secret) >= sizeof(password)) return false;
+        if (form.forget) return ConfigError::ForgetWhileEnabled;
+        if (!*form.host) return ConfigError::MissingBroker;
+        if (!isPrivateIPv4(form.host)) return ConfigError::InvalidBroker;
+        if (strlen(form.port) > 5) return ConfigError::InvalidPort;
         uint32_t number = 0;
-        for (const char *p = portText; *p; ++p) {
-            if (*p < '0' || *p > '9') return false;
+        for (const char *p = form.port; *p; ++p) {
+            if (*p < '0' || *p > '9') return ConfigError::InvalidPort;
             number = number * 10 + (*p - '0');
         }
-        if (!number || number > UINT16_MAX) return false;
-        if (*username && !*secret) {
-            if (strcmp(host, broker) || port != number || strcmp(username, user) || !*password)
-                return false;
-            return true;
-        }
-        if (!*username && *secret) return false;
-        strcpy(broker, host);
+        if (!number || number > UINT16_MAX) return ConfigError::InvalidPort;
+        if (strlen(form.user) >= sizeof(user)) return ConfigError::UserLength;
+        if (strlen(form.password) >= sizeof(password)) return ConfigError::PasswordLength;
+        if (!*form.user && *form.password) return ConfigError::MissingUser;
+        const bool keepPassword = *form.user && !*form.password;
+        if (keepPassword && (strcmp(form.host, broker) || port != number ||
+                             strcmp(form.user, user) || !*password))
+            return ConfigError::MissingPassword;
+
+        // Validate the entire form before changing any live setting.
+        strcpy(broker, form.host);
         port = number;
-        strcpy(user, username);
-        strcpy(password, secret);
-        return true;
+        strcpy(user, form.user);
+        if (!keepPassword) strcpy(password, form.password);
+        discovery = form.discovery;
+        active = true;
+        return ConfigError::None;
     }
 
-    // MQTT is device-specific. Exports and web imports omit the entire section.
+    // Only the active key is understood by 6267d95. A downgrade therefore
+    // cannot accidentally start a paused publisher.
     template<class Text>
     void appendToConfig(Text &out, bool webExport) const {
-        if (webExport || !enabled()) return;
+        if (webExport || !configured()) return;
         JsonDocument doc;
         doc["host"] = broker;
         doc["port"] = port;
@@ -58,21 +85,26 @@ struct Settings {
         // ArduinoJson 7 replaces the destination string. Preserve earlier fields.
         Text section;
         serializeJson(doc, section);
-        out += "\"mqtt\":";
+        out += enabled() ? "\"mqtt\":" : "\"mqtt_paused\":";
         out += section;
         out += ',';
     }
 
-    void load(JsonObjectConst obj) {
+    void load(JsonObjectConst root) {
         *this = Settings{};
+        const bool paused = !root["mqtt_paused"].isUnbound();
+        const auto obj = root[paused ? "mqtt_paused" : "mqtt"].as<JsonObjectConst>();
         if (!obj["port"].is<uint16_t>() || !obj["host"].is<const char *>() ||
             !obj["user"].is<const char *>() || !obj["password"].is<const char *>()) return;
         char text[6];
         snprintf(text, sizeof(text), "%u", unsigned(obj["port"].as<uint16_t>()));
-        if (update(obj["host"] | "", text, obj["user"] | "", obj["password"] | "") && enabled())
-            discovery = obj["discovery"] | false;
+        apply({obj["host"] | "", text, obj["user"] | "", obj["password"] | "",
+               true, obj["discovery"] | false, false});
+        if (paused) active = false;
     }
 };
+
+enum class PublishStep { Discovery, Measurement, Availability };
 
 enum class Result { Disabled, NoWifi, Waiting, ConnectFailed, PublishFailed, Sent };
 
@@ -99,6 +131,8 @@ class Publisher {
 
 public:
     Stats stats;
+    int connectCode = 0;
+    PublishStep step = PublishStep::Measurement;
     Result last = Result::Disabled;
 
     template<class Client, class Address>
@@ -118,14 +152,18 @@ public:
             if (!client.connect(id, settings.user[0] ? settings.user : nullptr,
                                 settings.user[0] ? settings.password : nullptr,
                                 availability, 0, true, "offline")) {
+                connectCode = client.state();
                 return failure(Result::ConnectFailed, now);
             }
+            connectCode = 0;
             ++stats.connections;
+            step = PublishStep::Discovery;
             if (settings.discovery && !announce(client, chip, device))
                 return failure(Result::PublishFailed, now);
         }
         // Stream the existing measurement buffer. The PubSubClient packet buffer
         // only needs to hold CONNECT and the PUBLISH header, not another JSON copy.
+        step = PublishStep::Measurement;
         char topic[24];
         snprintf(topic, sizeof(topic), "nam/%lu/state", static_cast<unsigned long>(chip));
         if (!length || length > UINT16_MAX - sizeof(topic) - 2 ||
@@ -137,8 +175,10 @@ public:
         ++stats.statesSent;
         stats.lastSentMs = now;
         // Never announce online before a fresh state has been written.
-        if (connecting && !client.publish(availability, "online", true))
+        if (connecting && !client.publish(availability, "online", true)) {
+            step = PublishStep::Availability;
             return failure(Result::PublishFailed, now);
+        }
         failed = false;
         return last = Result::Sent;
     }
@@ -150,6 +190,7 @@ const Stats &statistics();
 void service();
 void sendMeasurement(const String &data);
 const __FlashStringHelper *status();
+const __FlashStringHelper *configMessage(ConfigError error);
 #endif
 
 } // namespace LocalMqtt

@@ -127,7 +127,60 @@ const char CONFIG_JS[] PROGMEM =
         "        console.log(\"Click:\"+'as-'+e.target.dataset.code)\n"
         "        document.getElementById('as-'+e.target.dataset.code).classList.toggle('hidden')\n"
         "    });\n"
-        "})";
+        "})"
+#ifdef NAM_LOCAL_ONLY
+        R"MQTTJS(
+;(function () {
+    const field = name => document.getElementById('mqtt_' + name);
+    const enabled = field('enabled');
+    if (!enabled) return;
+    const forget = field('forget'), error = field('error');
+    const host = field('host'), port = field('port'), user = field('user'), password = field('password');
+    const inputs = [host, port, user, password, field('discovery')];
+    function refresh() {
+        for (const input of inputs) input.disabled = !enabled.checked;
+        if (forget) {
+            forget.disabled = enabled.checked;
+            forget.parentElement.hidden = enabled.checked;
+            if (enabled.checked) forget.checked = false;
+        }
+        error.textContent = '';
+    }
+    enabled.addEventListener('change', refresh);
+    window.addEventListener('pageshow', refresh);
+    refresh();
+    port.inputMode = 'numeric';
+    password.autocomplete = 'new-password';
+    for (const input of [host, port, user, password]) {
+        input.setAttribute('aria-label', input.parentElement.previousElementSibling.textContent);
+        input.addEventListener('input', () => { error.textContent = ''; });
+    }
+    enabled.form.addEventListener('submit', event => {
+        if (!enabled.checked) return;
+        function invalid(input, message) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            if (!enabled.offsetWidth) document.querySelectorAll('.tablinks')[1].click();
+            error.textContent = message;
+            input.focus();
+        }
+        const ip = host.value.split('.');
+        if (ip.length !== 4 || !ip.every(n => /^(0|[1-9][0-9]{0,2})$/.test(n) && +n < 256) ||
+            !(ip[0] === '10' || (ip[0] === '192' && ip[1] === '168') ||
+              (ip[0] === '172' && +ip[1] >= 16 && +ip[1] <= 31)))
+            return invalid(host, 'Enter the private LAN address of the broker, for example 192.168.1.10.');
+        if (!/^[0-9]{1,5}$/.test(port.value) || +port.value < 1 || +port.value > 65535)
+            return invalid(port, 'Enter a port from 1 to 65535.');
+        if (password.value && !user.value)
+            return invalid(user, 'Enter the username for this password.');
+        if (user.value && !password.value && (host.value !== host.defaultValue ||
+            +port.value !== +port.defaultValue || user.value !== user.defaultValue))
+            return invalid(password, 'Enter the password for this broker, port and username.');
+    }, true);
+})();
+)MQTTJS"
+#endif
+        ;
 
 const char DEBUG_JS[] PROGMEM = "<script>function updateLog() {\n"
                                  "fetch('/serial').then(r => r.text()).then((r) => {\n"

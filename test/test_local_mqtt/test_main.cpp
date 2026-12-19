@@ -9,37 +9,37 @@ void tearDown() {}
 void test_migration_and_local_broker_validation() {
     JsonDocument doc;
     Settings config;
-    config.load(doc["mqtt"].as<JsonObjectConst>());
+    config.load(doc.as<JsonObjectConst>());
     TEST_ASSERT_FALSE(config.enabled());
     TEST_ASSERT_FALSE(config.discovery);
     for (auto host : {"8.8.8.8", "192.168.01.2", "broker.local", "127.0.0.1"})
-        TEST_ASSERT_FALSE(config.update(host, "1883", "", ""));
+        TEST_ASSERT_TRUE(config.apply({host, "1883", "", "", true, false, false}) != ConfigError::None);
     for (auto port : {"", "0", "1883x", "-1", "65536", "999999999"})
-        TEST_ASSERT_FALSE(config.update("192.168.0.5", port, "", ""));
+        TEST_ASSERT_TRUE(config.apply({"192.168.0.5", port, "", "", true, false, false}) != ConfigError::None);
     TEST_ASSERT_FALSE(config.enabled());
-    TEST_ASSERT_TRUE(config.update("172.16.0.5", "65535", "", ""));
+    TEST_ASSERT_TRUE(config.apply({"172.16.0.5", "65535", "", "", true, false, false}) == ConfigError::None);
     TEST_ASSERT_EQUAL_UINT16(65535, config.port);
 }
 
 void test_credentials_stay_bound_to_destination() {
     Settings config;
-    TEST_ASSERT_TRUE(config.update("10.0.0.3", "1883", "test", "secret"));
-    TEST_ASSERT_TRUE(config.update("10.0.0.3", "1883", "test", ""));
-    TEST_ASSERT_FALSE(config.update("10.0.0.4", "1883", "test", ""));
-    TEST_ASSERT_FALSE(config.update("10.0.0.3", "1884", "test", ""));
-    TEST_ASSERT_FALSE(config.update("10.0.0.3", "1883", "other", ""));
-    TEST_ASSERT_FALSE(config.update("10.0.0.3", "1883", "", "secret"));
-    TEST_ASSERT_FALSE(config.update("10.0.0.3", "1883", "test", std::string(97, 'a').c_str()));
+    TEST_ASSERT_TRUE(config.apply({"10.0.0.3", "1883", "test", "secret", true, false, false}) == ConfigError::None);
+    TEST_ASSERT_TRUE(config.apply({"10.0.0.3", "1883", "test", "", true, false, false}) == ConfigError::None);
+    TEST_ASSERT_TRUE(config.apply({"10.0.0.4", "1883", "test", "", true, false, false}) != ConfigError::None);
+    TEST_ASSERT_TRUE(config.apply({"10.0.0.3", "1884", "test", "", true, false, false}) != ConfigError::None);
+    TEST_ASSERT_TRUE(config.apply({"10.0.0.3", "1883", "other", "", true, false, false}) != ConfigError::None);
+    TEST_ASSERT_TRUE(config.apply({"10.0.0.3", "1883", "", "secret", true, false, false}) != ConfigError::None);
+    TEST_ASSERT_TRUE(config.apply({"10.0.0.3", "1883", "test", std::string(97, 'a').c_str(), true, false, false}) != ConfigError::None);
     TEST_ASSERT_EQUAL_STRING("10.0.0.3", config.broker);
     TEST_ASSERT_EQUAL_STRING("secret", config.password);
-    TEST_ASSERT_TRUE(config.update("", "", "", ""));
+    TEST_ASSERT_TRUE(config.apply({"", "", "", "", false, false, true}) == ConfigError::None);
     TEST_ASSERT_FALSE(config.enabled());
     TEST_ASSERT_EQUAL_STRING("", config.password);
 }
 
 void test_private_storage_and_export() {
     Settings config;
-    TEST_ASSERT_TRUE(config.update("192.168.1.7", "8881", "user", "a\\b\"c"));
+    TEST_ASSERT_TRUE(config.apply({"192.168.1.7", "8881", "user", "a\\b\"c", true, false, false}) == ConfigError::None);
     config.discovery = true;
     std::string out;
     config.appendToConfig(out, true);
@@ -51,14 +51,14 @@ void test_private_storage_and_export() {
     TEST_ASSERT_FALSE(deserializeJson(doc, out));
     TEST_ASSERT_TRUE(doc["existing"].as<bool>());
     Settings restored;
-    restored.load(doc["mqtt"].as<JsonObjectConst>());
+    restored.load(doc.as<JsonObjectConst>());
     TEST_ASSERT_TRUE(restored.discovery);
     TEST_ASSERT_EQUAL_STRING(config.broker, restored.broker);
     TEST_ASSERT_EQUAL_UINT16(config.port, restored.port);
     TEST_ASSERT_EQUAL_STRING(config.user, restored.user);
     TEST_ASSERT_EQUAL_STRING(config.password, restored.password);
     doc["mqtt"]["host"] = "8.8.8.8";
-    restored.load(doc["mqtt"].as<JsonObjectConst>());
+    restored.load(doc.as<JsonObjectConst>());
     TEST_ASSERT_FALSE(restored.enabled());
 }
 
@@ -70,6 +70,7 @@ struct MockClient {
     std::string willTopic, willPayload, onlineTopic;
     bool retainedWill = false, acceptOnline = true;
     bool connected() { return online; }
+    int state() const { return online ? 0 : 5; }
     void setServer(int, unsigned value) { port = value; }
     void setSocketTimeout(unsigned value) { timeout = value; }
     bool connect(const char *name, const char *user, const char *, const char *topic,
@@ -120,7 +121,7 @@ void test_stream_full_measurements_and_reuse_connection() {
     auto send = [&]() {return publisher.publish(client, config, 1, 1234567, body.c_str(), body.size(), 0);};
     TEST_ASSERT_TRUE(send() == Result::Disabled);
     TEST_ASSERT_EQUAL(0, client.attempts);
-    TEST_ASSERT_TRUE(config.update("192.168.1.3", "1883", "user", "pass"));
+    TEST_ASSERT_TRUE(config.apply({"192.168.1.3", "1883", "user", "pass", true, false, false}) == ConfigError::None);
     TEST_ASSERT_TRUE(send() == Result::Sent);
     TEST_ASSERT_TRUE(send() == Result::Sent);
     TEST_ASSERT_EQUAL(1, client.attempts);
@@ -148,14 +149,16 @@ void test_broker_failure_and_retry_across_millis_wrap() {
     MockClient client;
     Publisher publisher;
     Settings config;
-    TEST_ASSERT_TRUE(config.update("10.0.1.2", "1883", "", ""));
+    TEST_ASSERT_TRUE(config.apply({"10.0.1.2", "1883", "", "", true, false, false}) == ConfigError::None);
     client.accept = false;
     TEST_ASSERT_TRUE(publisher.publish(client, config, 1, 42, "old", 3, UINT32_MAX-999) == Result::ConnectFailed);
+    TEST_ASSERT_EQUAL(5, publisher.connectCode);
     client.accept = true;
     TEST_ASSERT_TRUE(publisher.publish(client, config, 1, 42, "old", 3, 28999) == Result::Waiting);
     TEST_ASSERT_EQUAL(1, client.attempts);
     TEST_ASSERT_TRUE(publisher.publish(client, config, 1, 42, "new", 3, 29000) == Result::Sent);
     TEST_ASSERT_EQUAL(2, client.attempts);
+    TEST_ASSERT_EQUAL(0, publisher.connectCode);
     TEST_ASSERT_EQUAL_STRING("new", client.body.c_str());
     TEST_ASSERT_EQUAL(1, publisher.stats.connections);
     TEST_ASSERT_EQUAL(1, publisher.stats.connectFailures);
@@ -167,7 +170,7 @@ void test_discovery_on_connection_and_reconnect() {
     MockClient client;
     Publisher publisher;
     Settings config;
-    TEST_ASSERT_TRUE(config.update("192.168.1.3", "1883", "user", "private-secret"));
+    TEST_ASSERT_TRUE(config.apply({"192.168.1.3", "1883", "user", "private-secret", true, false, false}) == ConfigError::None);
     config.discovery = true;
     const Device device{"test-fw", true, true, true};
     auto send = [&]() {return publisher.publish(client, config, 1, 1234567, "{}", 2, 0, device);};
@@ -211,12 +214,13 @@ void test_partial_discovery_stops_before_state() {
     MockClient client;
     Publisher publisher;
     Settings config;
-    TEST_ASSERT_TRUE(config.update("10.0.0.1", "1883", "", ""));
+    TEST_ASSERT_TRUE(config.apply({"10.0.0.1", "1883", "", "", true, false, false}) == ConfigError::None);
     config.discovery = true;
     client.partial = true;
     const Device device{"v1", true, true, true};
     TEST_ASSERT_TRUE(publisher.publish(client, config, 1, 42, "{}", 2, 0, device) == Result::PublishFailed);
     TEST_ASSERT_EQUAL(0, client.configCount);
+    TEST_ASSERT_TRUE(publisher.step == PublishStep::Discovery);
     TEST_ASSERT_EQUAL_STRING("homeassistant/device/nam_42/config", client.topic.c_str());
 }
 
@@ -224,9 +228,10 @@ void test_failed_first_state_never_marks_online() {
     MockClient client;
     Publisher publisher;
     Settings config;
-    TEST_ASSERT_TRUE(config.update("192.168.1.3", "1883", "", ""));
+    TEST_ASSERT_TRUE(config.apply({"192.168.1.3", "1883", "", "", true, false, false}) == ConfigError::None);
     client.partial = true;
     TEST_ASSERT_TRUE(publisher.publish(client, config, 1, 42, "{}", 2, 0) == Result::PublishFailed);
+    TEST_ASSERT_TRUE(publisher.step == PublishStep::Measurement);
     TEST_ASSERT_EQUAL(0, client.onlineCount);
     TEST_ASSERT_EQUAL(0, publisher.stats.statesSent);
 }
@@ -235,10 +240,11 @@ void test_failed_online_is_retried_on_reconnect() {
     MockClient client;
     Publisher publisher;
     Settings config;
-    TEST_ASSERT_TRUE(config.update("192.168.1.3", "1883", "", ""));
+    TEST_ASSERT_TRUE(config.apply({"192.168.1.3", "1883", "", "", true, false, false}) == ConfigError::None);
     client.acceptOnline = false;
     TEST_ASSERT_TRUE(publisher.publish(client, config, 1, 42, "{}", 2, 0) == Result::PublishFailed);
     TEST_ASSERT_EQUAL(1, publisher.stats.publishFailures);
+    TEST_ASSERT_TRUE(publisher.step == PublishStep::Availability);
     client.online = false;
     client.acceptOnline = true;
     TEST_ASSERT_TRUE(publisher.publish(client, config, 1, 42, "{}", 2, 60000) == Result::Sent);
@@ -255,6 +261,81 @@ void test_expiry_tracks_interval() {
     TEST_ASSERT_EQUAL(90, doc["components"]["signal"]["expire_after"].as<int>());
 }
 
+void test_existing_mqtt_config_remains_active() {
+    JsonDocument doc;
+    const char *old = R"({"mqtt":{"host":"10.1.2.3","port":1883,"discovery":true,"user":"nam","password":"fixture"}})";
+    TEST_ASSERT_FALSE(deserializeJson(doc, old));
+    Settings config;
+    config.load(doc.as<JsonObjectConst>());
+    TEST_ASSERT_TRUE(config.enabled());
+    TEST_ASSERT_TRUE(config.discovery);
+    TEST_ASSERT_EQUAL_STRING("fixture", config.password);
+    TEST_ASSERT_TRUE(config.apply({"10.1.2.3", "1883", "nam", "", true, false, false}) == ConfigError::None);
+    TEST_ASSERT_FALSE(config.discovery);
+    TEST_ASSERT_EQUAL_STRING("fixture", config.password);
+}
+
+void test_pausing_keeps_credentials_and_preference_private_across_reboot() {
+    Settings config;
+    TEST_ASSERT_TRUE(config.apply({"192.168.3.8", "1884", "nam", "secret", true, true, false}) == ConfigError::None);
+    TEST_ASSERT_TRUE(config.apply({"", "", "", "", false, false, false}) == ConfigError::None);
+    TEST_ASSERT_FALSE(config.enabled());
+    std::string out;
+    config.appendToConfig(out, true);
+    TEST_ASSERT_TRUE(out.empty());
+    out = "{";
+    config.appendToConfig(out, false);
+    out += "\"existing\":true}";
+    JsonDocument doc;
+    TEST_ASSERT_FALSE(deserializeJson(doc, out));
+    // The previous release only checks this key when deciding to connect.
+    TEST_ASSERT_TRUE(doc["mqtt"].isUnbound());
+    Settings restored;
+    restored.load(doc.as<JsonObjectConst>());
+    TEST_ASSERT_TRUE(restored.configured());
+    TEST_ASSERT_FALSE(restored.enabled());
+    TEST_ASSERT_TRUE(restored.discovery);
+    TEST_ASSERT_EQUAL_STRING("secret", restored.password);
+    MockClient client;
+    Publisher publisher;
+    TEST_ASSERT_TRUE(publisher.publish(client, restored, 1, 42, "{}", 2, 0) == Result::Disabled);
+    TEST_ASSERT_EQUAL(0, client.attempts);
+    TEST_ASSERT_TRUE(restored.apply({"192.168.3.8", "1884", "nam", "", true, true, false}) == ConfigError::None);
+    TEST_ASSERT_TRUE(restored.enabled());
+    TEST_ASSERT_TRUE(restored.discovery);
+    TEST_ASSERT_EQUAL_STRING("secret", restored.password);
+}
+
+void test_forget_requires_disabled_publishing_and_removes_config() {
+    Settings config;
+    TEST_ASSERT_TRUE(config.apply({"10.0.0.1", "1883", "nam", "secret", true, true, false}) == ConfigError::None);
+    TEST_ASSERT_TRUE(config.apply({"", "", "", "", true, false, true}) == ConfigError::ForgetWhileEnabled);
+    TEST_ASSERT_TRUE(config.enabled());
+    TEST_ASSERT_TRUE(config.apply({"", "", "", "", false, false, true}) == ConfigError::None);
+    TEST_ASSERT_FALSE(config.configured());
+    TEST_ASSERT_FALSE(config.discovery);
+    TEST_ASSERT_EQUAL_STRING("", config.user);
+    TEST_ASSERT_EQUAL_STRING("", config.password);
+    std::string out;
+    config.appendToConfig(out, false);
+    TEST_ASSERT_TRUE(out.empty());
+}
+
+void test_form_reports_specific_errors_without_changing_saved_settings() {
+    Settings config;
+    TEST_ASSERT_TRUE(config.apply({"10.0.0.1", "1883", "nam", "secret", true, true, false}) == ConfigError::None);
+    TEST_ASSERT_TRUE(config.apply({"", "", "", "", false, true, false}) == ConfigError::DiscoveryWhileDisabled);
+    TEST_ASSERT_TRUE(config.apply({"", "1883", "", "", true, true, false}) == ConfigError::MissingBroker);
+    TEST_ASSERT_TRUE(config.apply({"8.8.8.8", "1883", "", "", true, false, false}) == ConfigError::InvalidBroker);
+    TEST_ASSERT_TRUE(config.apply({"10.0.0.1", "0", "", "", true, false, false}) == ConfigError::InvalidPort);
+    TEST_ASSERT_TRUE(config.apply({"10.0.0.1", "1883", "", "abc", true, false, false}) == ConfigError::MissingUser);
+    TEST_ASSERT_TRUE(config.apply({"10.0.0.2", "1883", "nam", "", true, false, false}) == ConfigError::MissingPassword);
+    TEST_ASSERT_TRUE(config.enabled());
+    TEST_ASSERT_TRUE(config.discovery);
+    TEST_ASSERT_EQUAL_STRING("10.0.0.1", config.broker);
+    TEST_ASSERT_EQUAL_STRING("secret", config.password);
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_migration_and_local_broker_validation);
@@ -268,5 +349,9 @@ int main() {
     RUN_TEST(test_failed_first_state_never_marks_online);
     RUN_TEST(test_failed_online_is_retried_on_reconnect);
     RUN_TEST(test_expiry_tracks_interval);
+    RUN_TEST(test_existing_mqtt_config_remains_active);
+    RUN_TEST(test_pausing_keeps_credentials_and_preference_private_across_reboot);
+    RUN_TEST(test_forget_requires_disabled_publishing_and_removes_config);
+    RUN_TEST(test_form_reports_specific_errors_without_changing_saved_settings);
     return UNITY_END();
 }
