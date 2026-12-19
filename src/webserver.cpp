@@ -535,6 +535,8 @@ void webserver_config(){
                           "Re-enter the password when changing broker, port or user."));
             return;
         }
+        LocalMqtt::settings.discovery = LocalMqtt::settings.enabled() &&
+                                        server.arg(F("mqtt_discovery")) == "1";
     }
 #endif
 
@@ -702,6 +704,7 @@ void webserver_config(){
         mqttUser.replace("&", "&amp;");
         page_content.concat(formInputGrid(F("mqtt_user"), F("Username (blank for anonymous)"), mqttUser, 48));
         page_content.concat(formHTMLPasswordGrid(F("mqtt_password"), F("Password (blank keeps existing)"), "", 96));
+        page_content.concat(formCheckboxGrid("mqtt_discovery", F("Home Assistant MQTT discovery"), mqtt.discovery));
 #endif
         page_content.concat(formCheckboxGrid("send2csv", tmpl(FPSTR(INTL_SEND_TO), F("CSV")), send2csv));
 #ifndef NAM_LOCAL_ONLY

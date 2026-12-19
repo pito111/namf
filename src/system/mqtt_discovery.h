@@ -1,0 +1,109 @@
+#pragma once
+
+#include <ArduinoJson.h>
+#include <cstdint>
+#include <cstdio>
+
+namespace LocalMqtt {
+
+// Registration stays stable across missing samples. A missing numeric value
+// renders as None (unknown in Home Assistant), never a fabricated zero.
+struct Device {
+    const char *version;
+    bool sds;
+    bool heca;
+    bool bme;
+};
+
+inline bool discoveryPayload(JsonDocument &doc, uint32_t chip, const Device &device) {
+    const auto id = static_cast<unsigned long>(chip);
+    char text[180];
+    auto dev = doc["device"].to<JsonObject>();
+    snprintf(text, sizeof(text), "nam_%lu", id);
+    dev["identifiers"] = text;
+    snprintf(text, sizeof(text), "NAM %lu", id);
+    dev["name"] = text;
+    dev["manufacturer"] = "Nettigo";
+    dev["model"] = "Nettigo Air Monitor";
+    dev["sw_version"] = device.version;
+    doc["origin"]["name"] = "NAMF";
+    snprintf(text, sizeof(text), "nam/%lu/state", id);
+    doc["state_topic"] = text;
+    auto components = doc["components"].to<JsonObject>();
+
+    auto sensor = [&](const char *key, const char *name, const char *unit,
+                      const char *kind, bool diagnostic = false) {
+        auto entity = components[key].to<JsonObject>();
+        entity["platform"] = "sensor";
+        entity["name"] = name;
+        snprintf(text, sizeof(text), "nam_%lu_%s", id, key);
+        entity["unique_id"] = text;
+        entity["unit_of_measurement"] = unit;
+        entity["state_class"] = "measurement";
+        if (kind) entity["device_class"] = kind;
+        if (diagnostic) entity["entity_category"] = "diagnostic";
+        snprintf(text, sizeof(text),
+                 "{{ value_json.sensordatavalues | selectattr('value_type','eq','%s') "
+                 "| map(attribute='value') | first | default('None') }}", key);
+        entity["value_template"] = text;
+    };
+    if (device.sds) {
+        sensor("SDS_P1", "PM10", "μg/m³", "pm10");
+        sensor("SDS_P2", "PM2.5", "μg/m³", "pm25");
+    }
+    if (device.bme) {
+        sensor("BME280_temperature", "BME280 temperature", "°C", "temperature");
+        sensor("BME280_humidity", "BME280 humidity", "%", "humidity");
+        sensor("BME280_pressure", "Atmospheric pressure", "Pa", "atmospheric_pressure");
+    }
+    if (device.heca) {
+        sensor("HECA_temperature", "HECA temperature", "°C", "temperature");
+        sensor("HECA_humidity", "HECA humidity", "%", "humidity");
+        sensor("HECA_dc", "Heater duty cycle", "%", nullptr, true);
+        sensor("HECA_Tdc", "Temperature duty cycle", "%", nullptr, true);
+        sensor("HECA_RHdc", "Humidity duty cycle", "%", nullptr, true);
+    }
+    sensor("signal", "Wi-Fi signal", "dBm", "signal_strength", true);
+    return !doc.overflowed();
+}
+
+// Stream JSON in short blocks instead of holding a second full discovery
+// payload in the ESP8266 heap. Never continue a partially written packet.
+template<class Client>
+class DiscoveryWriter {
+    Client &client;
+    uint8_t bytes[192];
+    size_t used = 0;
+    bool ok = true;
+public:
+    explicit DiscoveryWriter(Client &c) : client(c) {}
+    bool flush() {
+        if (ok && used) ok = client.write(bytes, used) == used;
+        used = 0;
+        return ok;
+    }
+    size_t write(uint8_t b) {
+        if (!ok) return 0;
+        bytes[used++] = b;
+        return used < sizeof(bytes) || flush() ? 1 : 0;
+    }
+    size_t write(const uint8_t *input, size_t count) {
+        size_t n = 0;
+        while (n < count && write(input[n])) ++n;
+        return n;
+    }
+};
+
+template<class Client>
+bool announce(Client &client, uint32_t chip, const Device &device) {
+    JsonDocument doc;
+    if (!discoveryPayload(doc, chip, device)) return false;
+    char topic[48];
+    snprintf(topic, sizeof(topic), "homeassistant/device/nam_%lu/config", static_cast<unsigned long>(chip));
+    const size_t size = measureJson(doc);
+    DiscoveryWriter<Client> writer(client);
+    return client.beginPublish(topic, size, true) &&
+           serializeJson(doc, writer) == size && writer.flush() && client.endPublish();
+}
+
+} // namespace LocalMqtt

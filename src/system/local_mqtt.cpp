@@ -3,6 +3,7 @@
 #include <ESP8266WiFi.h>
 #include <PubSubClient.h>
 #include "local_mqtt.h"
+#include "variables.h"
 
 namespace LocalMqtt {
 Settings settings;
@@ -25,8 +26,11 @@ void sendMeasurement(const String &data) {
     IPAddress address;
     if (!isPrivateIPv4(settings.broker) || !address.fromString(settings.broker)) return;
     socketClient.setTimeout(500);
+    const Device device{SOFTWARE_VERSION, scheduler.isRegistered(SimpleScheduler::SDS011),
+                        scheduler.isRegistered(SimpleScheduler::HECA),
+                        scheduler.isRegistered(SimpleScheduler::BME280)};
     const auto result = publisher.publish(client, settings, address, ESP.getChipId(),
-                                          data.c_str(), data.length(), millis());
+                                          data.c_str(), data.length(), millis(), device);
     // A partial PUBLISH must never be followed by another packet on this stream.
     if (result == Result::PublishFailed || result == Result::ConnectFailed)
         socketClient.abort();

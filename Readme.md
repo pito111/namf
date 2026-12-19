@@ -97,7 +97,8 @@ PLATFORMIO_CORE_DIR="$PWD/.pio/core" PLATFORMIO_SETTING_ENABLE_TELEMETRY=no \
    IPv4 address of the Mosquitto host and its TCP port (default 1883).
 2. Enter a dedicated broker username and password. Both may be empty for an
    anonymous broker. Use an account with publish access only to this device's
-   state topic. HTTP configuration and MQTT transport are unencrypted. The
+   state topic and, if enabled, its discovery topic. HTTP configuration and
+   MQTT transport are unencrypted. The
    password is stored in the device flash and omitted from web exports.
 3. Save and restart. Wait one measurement interval. Check **MQTT** on
    `/status` for the connection state and actual topic. To stop publishing
@@ -118,13 +119,41 @@ For example, the following is a shortened payload.
 ```
 
 Use Home Assistant's MQTT topic listener to check `nam/+/state` across two
-cycles. The first release publishes measurements only. MQTT discovery and
-availability messages are separate features. During an outage, failed samples
+cycles. During an outage, failed samples
 are dropped. The device retries on a subsequent fresh measurement at least
 30 seconds after failure. The synchronous connection attempt can briefly
 delay the loop (500 ms TCP timeout, one second MQTT socket timeout). Verify
 sensor timing, heap and recovery from broker downtime on hardware.
 
+
+#### Optional Home Assistant discovery
+
+Enable **Home Assistant MQTT discovery** in the Local MQTT section only if
+you want MQTT entities alongside the native integration. This is off by default,
+including when importing the previous firmware settings. Use a Home Assistant
+version with [MQTT device discovery](https://www.home-assistant.io/integrations/mqtt/#device-discovery-payload)
+enabled on the default `homeassistant` prefix. Allow the device to publish to
+`homeassistant/device/nam_<decimal chip ID>/config`.
+
+On each successful broker connection, NAM sends one retained device description
+before the first non-retained state. Allow another measurement cycle for the
+first entity updates. The device identifier is `nam_<decimal chip ID>`. Each
+entity has a stable unique ID derived from that identifier and the field below.
+
+| Registered sensor | Fields | Units |
+| --- | --- | --- |
+| SDS011 | `SDS_P1` (PM10), `SDS_P2` (PM2.5) | μg/m³ |
+| BME280 | `BME280_temperature`, `BME280_humidity`, `BME280_pressure` | °C, %, Pa |
+| HECA | `HECA_temperature`, `HECA_humidity` | °C, % |
+| HECA diagnostics | `HECA_dc`, `HECA_Tdc`, `HECA_RHdc` | % |
+| Wi-Fi diagnostics | `signal` | dBm |
+
+The templates select by field name and report unknown for absent readings.
+Disabling discovery stops new announcements. To remove previously discovered
+entities, disable discovery first and publish an empty retained payload to
+this device's exact discovery topic on the old broker. This removes all its
+MQTT entities. Use the same cleanup before changing sensor sets if stale
+entities remain. Native Home Assistant entities are independent.
 
 ### Firmware web interface
 

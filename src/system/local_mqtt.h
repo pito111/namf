@@ -2,6 +2,7 @@
 
 #include <ArduinoJson.h>
 #include <testable.h>
+#include "mqtt_discovery.h"
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -11,6 +12,7 @@ namespace LocalMqtt {
 struct Settings {
     char broker[16] = {};
     uint16_t port = 1883;
+    bool discovery = false;
     char user[49] = {};
     char password[97] = {};
 
@@ -50,6 +52,7 @@ struct Settings {
         JsonDocument doc;
         doc["host"] = broker;
         doc["port"] = port;
+        doc["discovery"] = discovery;
         doc["user"] = user;
         doc["password"] = password;
         // ArduinoJson 7 replaces the destination string. Preserve earlier fields.
@@ -66,7 +69,8 @@ struct Settings {
             !obj["user"].is<const char *>() || !obj["password"].is<const char *>()) return;
         char text[6];
         snprintf(text, sizeof(text), "%u", unsigned(obj["port"].as<uint16_t>()));
-        update(obj["host"] | "", text, obj["user"] | "", obj["password"] | "");
+        if (update(obj["host"] | "", text, obj["user"] | "", obj["password"] | "") && enabled())
+            discovery = obj["discovery"] | false;
     }
 };
 
@@ -81,7 +85,8 @@ public:
 
     template<class Client, class Address>
     Result publish(Client &client, const Settings &settings, const Address &ip,
-                   uint32_t chip, const char *json, size_t length, uint32_t now) {
+                   uint32_t chip, const char *json, size_t length, uint32_t now,
+                   const Device &device = {}) {
         if (!settings.enabled()) return last = Result::Disabled;
         if (failed && uint32_t(now - failedAt) < 30000) return last = Result::Waiting;
         if (!client.connected()) {
@@ -94,6 +99,11 @@ public:
                 failed = true;
                 failedAt = now;
                 return last = Result::ConnectFailed;
+            }
+            if (settings.discovery && !announce(client, chip, device)) {
+                failed = true;
+                failedAt = now;
+                return last = Result::PublishFailed;
             }
         }
         // Stream the existing measurement buffer. The PubSubClient packet buffer
