@@ -7,6 +7,7 @@
 #ifdef NAM_LOCAL_ONLY
 #include "system/local_mqtt.h"
 #endif
+#include "system/prometheus.h"
 #include <testable.h>
 #ifdef NAM_LORAWAN
 #include "lora/lorawan.h"
@@ -1441,12 +1442,7 @@ void webserver_prometheus_endpoint() {
     JsonDocument json2data;
     DeserializationError error = deserializeJson(json2data, last_data_string);
     if (!error) {
-        for (uint8_t i = 0; i < json2data[F("sensordatavalues")].size() - 1; i++) {
-            String tmp_str = json2data[F("sensordatavalues")][i][F("value_type")].as<const char*>();
-            data_4_prometheus += tmp_str + "{" + id + "} ";
-            tmp_str = json2data[F("sensordatavalues")][i][F("value")].as<const char*>();
-            data_4_prometheus += tmp_str + "\n";
-        }
+        appendPrometheusSamples(data_4_prometheus, id, json2data[F("sensordatavalues")].as<JsonArrayConst>());
         data_4_prometheus += F("last_sample_age_ms{");
         data_4_prometheus += id + "} " + String(msSince(starttime)) + "\n";
     } else {
