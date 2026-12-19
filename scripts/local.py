@@ -77,6 +77,10 @@ def check_image(project, log):
     data = image.read_bytes()
     nm = CORE / "packages/toolchain-xtensa/bin/xtensa-lx106-elf-nm"
     symbols = subprocess.check_output([nm, "-C", image.with_suffix(".elf")], text=True)
+    if data[:4].hex() != "e9020240" or not all(
+            re.search(rf"^{address} \w {name}$", symbols, re.M)
+            for address, name in (("40400000", "_FS_start"), ("405fa000", "_FS_end"))):
+        raise RuntimeError("Unexpected home firmware header or filesystem layout")
     for endpoint in (b"/data.json", b"/values", b"/metrics", b"/config", b"/status", b"local_ntp", b"mqtt_host", b"mqtt_enabled", b"mqtt_forget", b"nam/%lu/state",
                      b"homeassistant/device/nam_%lu/config", b"nam/%lu/availability"):
         if endpoint not in data:
@@ -103,7 +107,9 @@ def check_image(project, log):
             raise RuntimeError(f"Unexpected {key} usage or board limit")
         sizes[key] = int(line[1])
     print(f"Verified home image, local endpoints, sensor handlers and sizes {sizes}")
-    return {"firmware": version[0][:-1].decode(), "bytes": sizes, "binary_bytes": len(data)}
+    return {"firmware": version[0][:-1].decode(), "bytes": sizes, "binary_bytes": len(data),
+            "flash_layout": {"header": data[:4].hex(), "app_limit": 1044464,
+                             "fs_start": 0x200000, "fs_end": 0x3fa000}}
 
 
 def package(project, info):
@@ -117,6 +123,7 @@ def package(project, info):
             shutil.copyfile(project / ".pio/build/nam_home" / name, stage / name)
         for name in ("build.log", "test.log"):
             shutil.copyfile(OUTPUT / name, stage / name)
+        shutil.copy2(ROOT / "scripts/flash.py", stage / "flash.py")
         (stage / "build-info.json").write_text(json.dumps(info, indent=2) + "\n")
         manifest = "".join(f"{digest(path)}  {path.name}\n" for path in sorted(stage.iterdir()))
         (stage / "SHA256SUMS").write_text(manifest)
@@ -152,6 +159,12 @@ def main():
             shutil.copyfile(ROOT / name, project / name)
         if action != "build":
             run_pio(project, "native", OUTPUT / "test.log")
+            host_tests = subprocess.run([sys.executable, "-B", str(ROOT / "scripts/test_flash.py")],
+                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            with (OUTPUT / "test.log").open("a") as stream:
+                stream.write("\nUSB flashing helper tests\n" + host_tests.stdout)
+            print(host_tests.stdout, end="")
+            host_tests.check_returncode()
         if action != "test":
             log = run_pio(project, "nam_home", OUTPUT / "build.log")
             info = check_image(project, log)

@@ -25,3 +25,4 @@ src/lang/bckps/*
 .vscode/*
 upload_config.ini
 /artifacts/
+/.flash/

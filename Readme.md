@@ -24,8 +24,11 @@ Run the scripts from this worktree with Python 3, Git, a C++ compiler and Platfo
 | `./scripts/build.sh` | Clean English home build and static firmware checks |
 | `./scripts/verify.sh` | Tests, clean build, firmware checks and source integrity check |
 | `./scripts/package.sh` | Full verification and a new local package under `artifacts/` |
+| `./scripts/flash.sh --check` | Verify the newest clean package and local recovery backup |
+| `./scripts/flash.sh --install` | Verify the connected controller and install the selected package |
+| `./scripts/flash.sh --rollback` | Restore the previous application saved by the helper |
 
-The scripts run PlatformIO in a fresh temporary copy, exclude `upload_config.ini`,
+The build and test scripts run PlatformIO in a fresh temporary copy, exclude `upload_config.ini`,
 disable telemetry and automatic update checks, and restrict dependency retrieval
 to local files. They never upload firmware. Build and test logs go to
 `builds/ESP8266/`. Packaging includes the BIN, ELF, logs, build metadata and
@@ -33,8 +36,10 @@ to local files. They never upload firmware. Build and test logs go to
 Both output directories are ignored by Git. Packages from modified worktrees
 record the base commit, dirty state and a hash of the source tree.
 
-For the NAM KIT 0.3.3, follow the [USB backup, flashing and rollback guide](docs/USB-test.md)
-before installing the home firmware.
+For USB installation from a Linux host, see the [maintained flashing helper](docs/USB-host.md#flashing-helper).
+Set up the controller details once, then package, check and install successive builds.
+Each package also includes the standalone Python flashing helper. The
+[manual USB backup and recovery guide](docs/USB-test.md) covers full-flash recovery.
 
 #### Cache setup
 

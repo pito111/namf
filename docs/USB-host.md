@@ -9,6 +9,87 @@ Read the [preparation checklist](USB-test.md#1-prepare) before connecting USB.
 Use stable power. Keep other serial clients closed. Use one terminal and stop
 at any error. The sensor stops measuring while in the bootloader.
 
+## Flashing helper
+
+The local firmware worktree provides `scripts/flash.sh`, which uses Python 3
+and standalone esptool 5.7.0. It selects the newest clean `nam_home` package
+in the worktree's `artifacts/` directory and prints its commit, version and
+SHA-256 before opening USB. Build a new package whenever you want to install
+a new source revision. An explicit `--package /path/to/package` selects a
+specific build, including a package from modified source.
+
+### One-time controller setup
+
+In the worktree, create the private, Git-ignored directory `.flash/` and
+`.flash/config.json`. Use the MAC from the original backup log, the physical
+flash capacity, and the directory of the existing verified full backup. The
+optional `previous_package` points to the firmware currently installed before
+the first managed upgrade. Relative paths are resolved from the directory
+containing the configuration file.
+
+```json
+{
+  "mac": "00:00:00:00:00:00",
+  "port": "/dev/ttyUSB0",
+  "flash_size_mb": 16,
+  "backup_dir": "/path/to/verified/full-backup",
+  "previous_package": "/path/to/current/firmware-package"
+}
+```
+
+Replace the example MAC and paths. Keep the backup private. If the device
+has since been flashed manually, supply the known installed package with
+`--previous /path/to/package` when needed. The helper verifies the installed
+application against the saved image, the supplied package or known local
+packages before any new application write.
+
+### Routine upgrade and rollback
+
+From the local worktree, package on the build machine, then run the checks
+and installation on the USB-connected host.
+
+```sh
+./scripts/package.sh
+./scripts/flash.sh --check
+./scripts/flash.sh --install
+```
+
+The `--check` mode verifies the package manifest, firmware metadata, flash
+parameters, original recovery backup and any saved application images
+without opening USB. The install mode also verifies the physical controller
+and its current application. Type `INSTALL` to confirm. Before writing,
+the helper saves the verified previous application under `.flash/images/`
+and records it in `.flash/state.json`. The installation is verified on the
+controller and followed by a hard reset. If the selected binary is already
+installed, the helper skips the write.
+
+```sh
+./scripts/flash.sh --rollback
+```
+
+Type `ROLLBACK` to restore the saved previous application. This also works
+if installation failed partway through. The saved previous image is retained
+even if its original package is moved. After rollback, the recorded current
+image is updated. Keep the `.flash/` state directory across upgrades.
+Application installation and rollback preserve the configuration filesystem.
+Follow the [full-backup recovery procedure](#roll-back-only-if-needed) if
+application rollback is insufficient.
+
+When the package is copied to a standalone USB host without the source tree,
+run its bundled helper with Python 3, using the same persistent state directory
+for every upgrade.
+
+```sh
+python3 flash.py --state-dir /path/to/flash-state --check
+python3 flash.py --state-dir /path/to/flash-state --install
+python3 flash.py --state-dir /path/to/flash-state --rollback
+```
+
+Create the same `config.json` in that state directory first. Set
+`NAMF_PORT` to override the configured serial port for one invocation.
+
+## Manual USB procedure
+
 ## Identify the board
 
 Replace the example port with your controller's port. Record the MAC independently
